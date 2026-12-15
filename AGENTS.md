@@ -51,7 +51,10 @@ formal y directo, sin forzar un cierre gracioso.
 
 - push, merge, tags, releases y operaciones destructivas sin autorización
   humana explícita, una por una.
-- Persistir audio, texto o transcripciones más allá del proceso.
+- Persistir audio, texto o transcripciones más allá del proceso. **Única excepción:** el WAV que escribe
+  `speak --out <ruta.wav>` (ADR-015), sólo a la ruta que el llamador pide, sin registrar el texto ni el audio.
+  Orden del Operador, 2026-12-15 11:28: «adelante autotizado  pedir al proyecto de voz una función para
+  guardar el audio en archivo». El texto y las transcripciones siguen sin persistirse.
 - Añadir motores TTS sin contrato EngineTTS + kill_switch declarado en la
   matriz (fail-closed en arranque).
 - Editar `docs/proposal/` y `.local-models/`.
