@@ -90,6 +90,23 @@ se devuelve `internal_error` (jamás `saved` con dos rutas al audio).
 Errores de E/S inesperados (p. ej. `EIO`) son `internal_error`; las
 causas de ruta se reservan para `ENOENT`/`ENOTDIR`.
 
+**Enlaces en ancestros:** tras el `realpath`, la cadena se recorre desde
+`/` con `lstat` y se rechaza cualquier componente que sea enlace simbólico
+(en ambas validaciones).
+
+**Riesgo residual aceptado (ACL de macOS):** no se inspeccionan ACL.
+Se acepta porque el Mac es de un solo usuario, la carpeta de salida no
+hereda ACL y el WAV es voz sintética de una demo, sin datos personales.
+Comprobación manual: `ls -led <carpeta>` y `ls -le <archivo.wav>` (no debe
+aparecer ninguna entrada ACL numerada bajo el listado).
+
+**Limpieza:** el borrado de archivos propios se reintenta (3 intentos);
+si queda pendiente → `internal_error` explícito, también cuando la
+operación terminó en cancelación o en otro error. Un fallo de E/S (`EIO`)
+en la validación inicial o en la lectura del WAV es `internal_error`; un
+WAV con `data` finito mayor que los bytes recibidos es `tts_failed`
+(sólo el centinela `0xffffffff` se acepta como exceso).
+
 **Cabecera:** además de los tamaños RIFF/`data`, se recalculan `byteRate`
 y `blockAlign` (canales × 2).
 

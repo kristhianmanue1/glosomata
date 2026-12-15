@@ -392,3 +392,85 @@ test('modo 0600 aunque la umask lo restrinja; errores de sistema → internal_er
     chmodSync(solo, 0o700);
   }
 });
+
+test('stop durante la revalidación: no se llama a link ni rename, con y sin --force', async () => {
+  const tmp = join(base, 'h10.wav');
+  writeFileSync(tmp, wavDe(4800));
+  for (const force of [false, true]) {
+    let publicado = 0;
+    let n = 0;
+    const fs = { link: async () => { publicado++; },
+      rename: async () => { publicado++; } };
+    const r = await guardarWav(tmp, nuevo(`rev-${force}.wav`),
+      { force, cancelado: () => ++n === 2, fs });
+    assert.equal(r.cancelado, true, `force=${force}`);
+    assert.equal(publicado, 0, `force=${force}`);
+    assert.deepEqual(sinTemporales(), []);
+  }
+});
+
+test('limpieza: cancelación con fallo al borrar el temporal no se oculta; ambos fallos juntos', async () => {
+  const tmp = join(base, 'h11.wav');
+  writeFileSync(tmp, wavDe(4800));
+  const eio = Object.assign(new Error('io'), { code: 'EIO' });
+  let intentos = 0;
+  const fs = { rm: async (p) => {
+    if (p.endsWith('.tmp')) { intentos++; throw eio; }
+    rmSync(p, { force: true });
+  } };
+  // cancelación + fallo al borrar el temporal → internal_error explícito
+  await assert.rejects(guardarWav(tmp, nuevo('c1.wav'),
+    { cancelado: () => true, fs }),
+  (e) => e.code === 'internal_error');
+  assert.equal(intentos, 3, 'reintenta el borrado');
+  // publicación por link + temporal imborrable: el destino se retira
+  await assert.rejects(guardarWav(tmp, nuevo('c2.wav'), { fs }),
+    (e) => e.code === 'internal_error');
+  assert.equal(existsSync(nuevo('c2.wav')), false);
+  for (const f of sinTemporales()) rmSync(join(salida, f), { force: true });
+});
+
+test('data finito mayor que los bytes disponibles → tts_failed; centinela se conserva', async () => {
+  const tmp = join(base, 'h12.wav');
+  writeFileSync(tmp, wavDe(4800, { data: 9000 }));
+  await assert.rejects(guardarWav(tmp, nuevo('trunc.wav')),
+    (e) => e.code === 'tts_failed');
+  assert.equal(existsSync(nuevo('trunc.wav')), false);
+  writeFileSync(tmp, wavDe(4800, { riff: 0xffffffff, data: 0xffffffff }));
+  const r = await guardarWav(tmp, nuevo('centinela.wav'));
+  assert.equal(r.audio_ms, 100);
+});
+
+test('CLI: EIO en la validación inicial y en la lectura del WAV → internal_error', (t) => {
+  if (darwin(t)) return;
+  const eio = join(base, 'preload-eio.mjs');
+  writeFileSync(eio, `import { createRequire, syncBuiltinESMExports } from 'node:module';
+const require = createRequire(import.meta.url);
+const fsp = require('node:fs/promises');
+const realpathReal = fsp.realpath;
+const readFileReal = fsp.readFile;
+const falla = () => Object.assign(new Error('io'), { code: 'EIO' });
+if (process.env.FALLA_IO === 'realpath') {
+  fsp.realpath = (p, ...r) => (p === process.env.CARPETA_IO
+    ? Promise.reject(falla()) : realpathReal(p, ...r));
+}
+if (process.env.FALLA_IO === 'readFile') {
+  fsp.readFile = (p, ...r) => (/\\/tts-[^/]*\\.wav$/.test(String(p))
+    ? Promise.reject(falla()) : readFileReal(p, ...r));
+}
+syncBuiltinESMExports();
+`);
+  for (const modo of ['realpath', 'readFile']) {
+    rmSync(arranque, { force: true });
+    const ruta = nuevo(`eio-${modo}.wav`);
+    const r = spawnSync('node', ['--import', preload, '--import', eio, CLI,
+      'speak', '--text', TEXTO, '--out', ruta],
+    { encoding: 'utf8', cwd: RAIZ,
+      env: { ...env(), FALLA_IO: modo, CARPETA_IO: salida } });
+    assert.equal(r.status, 1, `${modo}: ${r.stderr}`);
+    assert.match(r.stderr, /internal_error/, modo);
+    assert.doesNotMatch(r.stderr, /usage|tts_failed/, modo);
+    assert.equal(existsSync(ruta), false, modo);
+    assert.deepEqual(sinTemporales(), [], modo);
+  }
+});

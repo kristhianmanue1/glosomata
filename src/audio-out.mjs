@@ -4,7 +4,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { isAbsolute, resolve, dirname, basename, join } from 'node:path';
-import { lstat, realpath, stat, open, readFile, rename, rm, link }
+import { lstat, realpath, open, readFile, rename, rm, link }
   from 'node:fs/promises';
 
 const MAX_RUTA = 1024;
@@ -42,10 +42,11 @@ async function validarCadena(carpeta) {
     if (k > 0) actual = join(actual, partes[k - 1]);
     let st;
     try {
-      st = await stat(actual);
+      st = await lstat(actual);
     } catch (e) {
       throw esAusente(e) ? rechazo('out_carpeta_ausente') : internoError();
     }
+    if (st.isSymbolicLink()) throw rechazo('out_enlace_simbolico');
     const final = k === partes.length;
     const duenoOk = st.uid === uid || (!final && st.uid === 0);
     const abierta = (st.mode & 0o022) !== 0;
@@ -111,6 +112,9 @@ export function infoWav(buf) {
       if (!fmt || fmt.formato !== 1 || fmt.bits !== 16 || fmt.canales < 1
         || fmt.tasa < 1) return null;
       const inicio = off + 8;
+      // sólo el centinela de streaming puede exceder lo recibido: un
+      // tamaño finito mayor es un WAV truncado
+      if (tam !== 0xffffffff && inicio + tam > buf.length) return null;
       const bytes = Math.min(tam, buf.length - inicio);
       const marco = fmt.canales * 2;
       if (bytes < marco) return null;
@@ -146,11 +150,26 @@ function normalizar(buf, info) {
 // aceptado (ADR-015): la carpeta no es de escritura ajena, así que quien
 // cambie un ancestro entre la revalidación y la publicación ya es el
 // mismo uid.
-export async function guardarWav(tmpWav, ruta,
-  { force = false, cancelado = () => false, fs = { link, rename } } = {}) {
+// Borra con hasta 3 intentos; devuelve true si el archivo ya no existe.
+async function borrar(rmFn, ruta) {
+  for (let k = 0; k < 3; k++) {
+    try {
+      await rmFn(ruta);
+      return true;
+    } catch { /* se reintenta */ }
+  }
+  return false;
+}
+
+const FS_REAL = { link, rename, rm: (p) => rm(p, { force: true }) };
+
+// `fs` permite inyectar fallos de E/S en pruebas; lo no inyectado es real.
+export async function guardarWav(tmpWav, ruta, { force = false,
+  cancelado = () => false, fs: fsInyectado = {} } = {}) {
+  const fs = { ...FS_REAL, ...fsInyectado };
   await validarRutaSalida(ruta, { force });
   const crudo = await readFile(tmpWav).catch(() => {
-    throw Object.assign(new Error('tts_failed'), { code: 'tts_failed' });
+    throw internoError();
   });
   if (crudo.length > MAX_WAV) {
     throw Object.assign(new Error('tts_failed'), { code: 'tts_failed' });
@@ -161,6 +180,8 @@ export async function guardarWav(tmpWav, ruta,
   const hermano = join(dirname(ruta),
     `.${basename(ruta)}.${randomBytes(6).toString('hex')}.tmp`);
   let creado = false; // sólo se borra un temporal que ESTA operación creó
+  let abortado = false;
+  let fallo = null;
   try {
     const h = await open(hermano, 'wx', 0o600);
     creado = true;
@@ -170,36 +191,41 @@ export async function guardarWav(tmpWav, ruta,
     } finally {
       await h.close();
     }
-    if (cancelado()) return { cancelado: true };
-    await validarRutaSalida(ruta, { force });
-    // Límite de cancelación: última consulta inmediatamente antes de
-    // publicar; un stop posterior ya no alcanza a este WAV.
-    if (cancelado()) return { cancelado: true };
-    if (force) {
-      await fs.rename(hermano, ruta);
-      creado = false;
+    if (cancelado()) {
+      abortado = true;
     } else {
-      try {
-        await fs.link(hermano, ruta);
-      } catch (e) {
-        throw e.code === 'EEXIST' ? rechazo('out_existe') : e;
-      }
-      // Si el temporal no se puede borrar habría dos rutas al audio:
-      // se retira también el destino y la operación falla.
-      try {
-        await rm(hermano);
+      await validarRutaSalida(ruta, { force });
+      // Límite de cancelación: última consulta inmediatamente antes de
+      // publicar; un stop posterior ya no alcanza a este WAV.
+      if (cancelado()) {
+        abortado = true;
+      } else if (force) {
+        await fs.rename(hermano, ruta);
         creado = false;
-      } catch {
-        await rm(ruta, { force: true }).catch(() => {});
-        throw internoError();
+      } else {
+        try {
+          await fs.link(hermano, ruta);
+        } catch (e) {
+          throw e.code === 'EEXIST' ? rechazo('out_existe') : e;
+        }
+        // Si el temporal no se puede borrar habría dos rutas al audio:
+        // se retira también el destino y la operación falla.
+        if (await borrar(fs.rm, hermano)) {
+          creado = false;
+        } else {
+          await borrar(fs.rm, ruta);
+          throw internoError();
+        }
       }
     }
   } catch (e) {
-    if (e.causa || e.code === 'tts_failed') throw e;
-    throw internoError();
-  } finally {
-    if (creado) await rm(hermano, { force: true }).catch(() => {});
+    fallo = e.causa || e.code === 'tts_failed' ? e : internoError();
   }
+  // Limpieza: un fallo al borrar un archivo propio nunca se oculta.
+  const limpio = !creado || await borrar(fs.rm, hermano);
+  if (!limpio) throw internoError();
+  if (fallo) throw fallo;
+  if (abortado) return { cancelado: true };
   const info2 = infoWav(wav);
   const bytesPorSeg = info2.sample_rate * info2.canales * 2;
   return { path: ruta, bytes: wav.length, sample_rate: info2.sample_rate,

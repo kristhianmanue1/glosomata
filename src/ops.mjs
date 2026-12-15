@@ -278,7 +278,10 @@ async function speakRaw(args, stopAtStart, salida = null) {
     try {
       await validarRutaSalida(salida.ruta, { force: salida.force });
     } catch (e) {
-      return { code: 2, data: { error: 'usage', causa: e.causa } };
+      // sólo las causas de ruta son usage; un fallo de E/S no lo es
+      return e.causa
+        ? { code: 2, data: { error: 'usage', causa: e.causa } }
+        : { code: 1, data: { error: 'internal_error' } };
     }
   }
   let texto;
