@@ -4,7 +4,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { isAbsolute, resolve, dirname, basename, join } from 'node:path';
-import { lstat, realpath, stat, open, readFile, rename, rm }
+import { lstat, realpath, stat, open, readFile, rename, rm, link }
   from 'node:fs/promises';
 
 const MAX_RUTA = 1024;
@@ -78,64 +78,77 @@ export function infoWav(buf) {
       const marco = fmt.canales * 2;
       if (bytes < marco) return null;
       return { sample_rate: fmt.tasa, canales: fmt.canales,
-        inicioData: inicio, bytesData: bytes - (bytes % marco),
-        declaradoOk: inicio + tam <= buf.length };
+        inicioData: inicio, bytesData: bytes - (bytes % marco) };
     }
     off += 8 + tam + (tam % 2);
   }
   return null;
 }
 
-// Si la cabecera declara más de lo recibido, la corrige para que ffmpeg
-// y cualquier lector vean un WAV íntegro. No toca las muestras.
+// Reconstruye siempre el WAV con tamaños coherentes: recorta a la
+// alineación de marco de `data` (descarta bytes sueltos y chunks
+// posteriores) y reescribe los tamaños RIFF y data. Cubre la variante de
+// streaming (0xffffffff en uno o ambos) y cabeceras incoherentes. No
+// toca las muestras.
 function normalizar(buf, info) {
-  if (info.declaradoOk) return buf;
   const salida = Buffer.from(buf.subarray(0, info.inicioData + info.bytesData));
   salida.writeUInt32LE(salida.length - 8, 4);
   salida.writeUInt32LE(info.bytesData, info.inicioData - 4);
   return salida;
 }
 
-// Lee el WAV temporal, lo valida y lo escribe en `ruta` con 0600. Sin
-// --force usa O_EXCL (no sigue enlaces ni pisa nada); con --force escribe
-// un temporal hermano y renombra (atómico), tras repetir la comprobación
-// de que el destino no es un enlace.
-export async function guardarWav(tmpWav, ruta, { force = false } = {}) {
+function internoError() {
+  return Object.assign(new Error('internal_error'),
+    { code: 'internal_error' });
+}
+
+// Lee el WAV temporal, lo valida y lo publica en `ruta` con 0600.
+// Siempre: temporal hermano 0600 (fchmod, inmune a umask) → cierre →
+// revalidación de la ruta (realpath/lstat) → publicación atómica: link()
+// (falla con EEXIST si el destino existe) sin --force; rename con --force.
+// `cancelado()` se consulta antes de publicar (stop): si es cierto se
+// descarta el temporal y se devuelve {cancelado:true}. Riesgo residual
+// aceptado (ADR-015): la carpeta no es de escritura ajena, así que quien
+// cambie un ancestro entre la revalidación y la publicación ya es el
+// mismo uid.
+export async function guardarWav(tmpWav, ruta,
+  { force = false, cancelado = () => false } = {}) {
   await validarRutaSalida(ruta, { force });
-  const crudo = await readFile(tmpWav);
+  const crudo = await readFile(tmpWav).catch(() => {
+    throw Object.assign(new Error('tts_failed'), { code: 'tts_failed' });
+  });
   if (crudo.length > MAX_WAV) {
     throw Object.assign(new Error('tts_failed'), { code: 'tts_failed' });
   }
   const info = infoWav(crudo);
   if (!info) throw Object.assign(new Error('tts_failed'), { code: 'tts_failed' });
   const wav = normalizar(crudo, info);
-  if (!force) {
-    const h = await open(ruta, 'wx', 0o600).catch(() => {
-      throw rechazo('out_existe');
-    });
-    try {
-      await h.writeFile(wav);
-    } catch (e) {
-      await h.close().catch(() => {});
-      await rm(ruta, { force: true }).catch(() => {});
-      throw e;
-    }
-    await h.close();
-  } else {
-    const hermano = join(dirname(ruta),
-      `.${basename(ruta)}.${randomBytes(6).toString('hex')}.tmp`);
+  const hermano = join(dirname(ruta),
+    `.${basename(ruta)}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
     const h = await open(hermano, 'wx', 0o600);
     try {
+      await h.chmod(0o600);
       await h.writeFile(wav);
+    } finally {
       await h.close();
-      const actual = await lstat(ruta).catch(() => null);
-      if (actual?.isSymbolicLink()) throw rechazo('out_enlace_simbolico');
-      await rename(hermano, ruta);
-    } catch (e) {
-      await h.close().catch(() => {});
-      await rm(hermano, { force: true }).catch(() => {});
-      throw e;
     }
+    if (cancelado()) return { cancelado: true };
+    await validarRutaSalida(ruta, { force });
+    if (force) {
+      await rename(hermano, ruta);
+    } else {
+      try {
+        await link(hermano, ruta);
+      } catch (e) {
+        throw e.code === 'EEXIST' ? rechazo('out_existe') : e;
+      }
+    }
+  } catch (e) {
+    if (e.causa || e.code === 'tts_failed') throw e;
+    throw internoError();
+  } finally {
+    await rm(hermano, { force: true }).catch(() => {});
   }
   const info2 = infoWav(wav);
   const bytesPorSeg = info2.sample_rate * info2.canales * 2;

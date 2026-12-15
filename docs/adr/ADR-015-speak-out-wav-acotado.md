@@ -39,10 +39,16 @@ Reglas de la función:
    Causas: `out_invalida`, `out_carpeta_ausente`, `out_enlace_simbolico`,
    `out_carpeta_insegura`, `out_existe`. La «carpeta explícita» es el
    directorio de la ruta absoluta: nunca se resuelve contra el cwd.
-2. **Sin sobrescribir** sin `--force`: creación con `O_EXCL` (`wx`), que
-   no sigue enlaces. Con `--force`: temporal hermano `0600` y `rename`
-   atómico, repitiendo la comprobación de enlace.
-3. **Permisos `0600`.**
+2. **Publicación atómica.** Siempre se escribe un temporal hermano
+   (misma carpeta, `O_EXCL`), se fija `0600` con `fchmod` (inmune a la
+   umask) y se cierra. Se revalida la ruta (realpath/lstat) y se publica:
+   sin `--force` con `link()`, que falla con `EEXIST` si el destino existe
+   (`out_existe`, sólo para `EEXIST`) sin pisar nada; con `--force` con
+   `rename`. El temporal se borra siempre, también ante error de
+   `close()`. Los demás errores del sistema se traducen a `internal_error`.
+3. **`stop`.** Se comprueba la cancelación tras sintetizar y justo antes
+   de publicar: si hubo `stop` se descarta el temporal y se devuelve
+   `truncated: true`, sin archivo.
 4. **Sin reproducir** por defecto; `--play` reproduce además.
    `--force` y `--play` sin `--out`, y `--out` repetido → `usage`.
 5. **Salida JSON**: `engine, saved, played, truncated, path, bytes,
@@ -50,11 +56,26 @@ Reglas de la función:
    (no se devuelve en modo sólo-guardar).
 6. **Motores**: piper, kokoro, phonon_ollama y lfm3 (sintetizan a WAV
    PCM 16-bit). `say` reproduce directo y devuelve `not_supported`.
-7. **WAV íntegro**: se valida la cabecera; si declara más datos de los
-   recibidos (streaming de Ollama, `0xffffffff`) se corrigen los tamaños
-   RIFF/data sin tocar las muestras. Un stop o un fallo no dejan archivo.
+7. **WAV íntegro**: el WAV se reconstruye siempre con tamaños coherentes:
+   `data` se alinea al marco (bytes sueltos y chunks posteriores se
+   descartan) y se reescriben los tamaños RIFF y `data` (cubre el
+   centinela `0xffffffff` del streaming de Ollama y cabeceras
+   incoherentes). No se tocan las muestras. Un stop o un fallo no dejan
+   archivo.
 8. El WAV temporal sigue borrándose siempre; el archivo final es una
    copia nueva, no el temporal.
+
+## Riesgo residual aceptado (TOCTOU)
+
+Node no ofrece operaciones relativas a descriptor de directorio, así que
+entre la última revalidación (realpath/lstat) y `link`/`rename` la ruta
+se vuelve a resolver. Se acepta: la carpeta debe ser del mismo usuario y
+sin escritura de grupo/otros, por lo que quien pudiera cambiar un
+ancestro en esa ventana ya es el mismo uid, fuera del modelo de amenazas
+(el WAV propio, 0600, no concede nada que ese uid no tenga). `O_EXCL` y
+`link()` protegen el componente final contra enlaces y archivos
+preexistentes. Si el modelo de amenazas cambia (carpetas compartidas),
+esta decisión se reabre con descriptores (otro lenguaje o addon, con ADR).
 
 ## Consecuencias
 

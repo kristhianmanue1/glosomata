@@ -23,9 +23,12 @@ const binFalla = join(base, 'eco-falla');
 const modelo = join(base, 'modelo.onnx');
 const cfg = join(base, 'glosomata.json');
 const afplay = join(base, 'afplay.log');
+const arranque = join(base, 'arranque.log');
 const preload = join(base, 'preload.mjs');
 writeFileSync(modelo, '');
 writeFileSync(bin, `#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.MARCADOR_ARRANQUE, 'x');
 for await (const c of process.stdin) void c;
 process.stdout.write(Buffer.alloc(44100));
 `);
@@ -70,7 +73,8 @@ after(() => {
 });
 
 const env = () => ({ ...process.env, GLOSOMATA_CONFIG: cfg,
-  GLOSOMATA_RUNTIME: rt, MARCADOR_AFPLAY: afplay });
+  GLOSOMATA_RUNTIME: rt, MARCADOR_AFPLAY: afplay,
+  MARCADOR_ARRANQUE: arranque });
 function speak(args, input = '') {
   return spawnSync('node', ['--import', preload, CLI, 'speak', ...args],
     { encoding: 'utf8', input, cwd: RAIZ, env: env() });
@@ -151,11 +155,13 @@ test('rutas inválidas fallan antes de sintetizar y no dejan archivo', (t) => {
     ['archivo enlace', enlaceArchivo, /out_enlace_simbolico/],
     ['carpeta abierta', join(abierta, 'x.wav'), /out_carpeta_insegura/],
   ];
+  rmSync(arranque, { force: true });
   for (const [nombre, ruta, patron] of casos) {
     const r = speak(['--text', TEXTO, '--out', ruta, '--force']);
     assert.equal(r.status, 2, nombre);
     assert.match(r.stderr, patron, nombre);
   }
+  assert.equal(existsSync(arranque), false, 'el sintetizador no debe arrancar');
   assert.equal(readFileSync(objetivo, 'utf8'), 'intacto');
   assert.deepEqual(readdirSync(real), []);
   assert.deepEqual(readdirSync(abierta), []);
@@ -191,7 +197,8 @@ test('motor que falla no deja archivo; motor sin WAV es not_supported', (t) => {
   assert.equal(r.status, 1);
   assert.equal(existsSync(ruta), false);
   r = speak(['--engine', 'voz-say', '--text', TEXTO, '--out', nuevo('s.wav')]);
-  assert.notEqual(r.status, 0);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not_supported/);
   assert.equal(existsSync(nuevo('s.wav')), false);
 });
 
@@ -205,7 +212,9 @@ const r = await o.speakMcp({ text: ${JSON.stringify(TEXTO)}, engine: 'eco',
 console.log(JSON.stringify({ code: r.code, saved: r.data.saved }));`],
   { encoding: 'utf8', cwd: RAIZ, env: env() });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(JSON.parse(r.stdout).saved, undefined);
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.code, 0);
+  assert.equal(o.saved, undefined);
   assert.equal(existsSync(ruta), false);
 });
 
@@ -230,4 +239,81 @@ test('infoWav/guardarWav: cabecera de streaming (0xffffffff) se normaliza', asyn
   assert.equal(sal.readUInt32LE(4), sal.length - 8);
   assert.equal(sal.readUInt32LE(40), 4800);
   assert.equal(infoWav(Buffer.from('basura'.repeat(20))), null);
+});
+
+function wavDe(pcmBytes, { riff, data } = {}) {
+  const wav = Buffer.alloc(44 + pcmBytes);
+  wav.write('RIFF', 0); wav.writeUInt32LE(riff ?? 36 + pcmBytes, 4);
+  wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(data ?? pcmBytes, 40);
+  return wav;
+}
+const sinTemporales = () => readdirSync(salida).filter((f) => f.endsWith('.tmp'));
+
+test('cabeceras: RIFF centinela con data finito y data desalineado se corrigen', async () => {
+  const tmp = join(base, 'h1.wav');
+  writeFileSync(tmp, wavDe(4800, { riff: 0xffffffff }));
+  let r = await guardarWav(tmp, nuevo('h1-out.wav'));
+  let sal = readFileSync(r.path);
+  assert.equal(sal.readUInt32LE(4), sal.length - 8);
+  assert.equal(sal.readUInt32LE(40), 4800);
+  // mono 16-bit con data de 5 bytes: se alinea a 4 y duración coincide
+  writeFileSync(tmp, wavDe(5, { riff: 0xffffffff }));
+  r = await guardarWav(tmp, nuevo('h2-out.wav'));
+  sal = readFileSync(r.path);
+  assert.equal(sal.length, 44 + 4);
+  assert.equal(sal.readUInt32LE(40), 4);
+  assert.equal(sal.readUInt32LE(4), sal.length - 8);
+  assert.equal(r.bytes, sal.length);
+});
+
+test('stop antes de publicar: no queda archivo ni temporal', async () => {
+  const tmp = join(base, 'h3.wav');
+  writeFileSync(tmp, wavDe(4800));
+  const r = await guardarWav(tmp, nuevo('cancelado.wav'),
+    { cancelado: () => true });
+  assert.equal(r.cancelado, true);
+  assert.equal(existsSync(nuevo('cancelado.wav')), false);
+  assert.deepEqual(sinTemporales(), []);
+});
+
+test('publicación atómica: EEXIST → out_existe, sin pisar ni dejar temporal', async () => {
+  const tmp = join(base, 'h4.wav');
+  writeFileSync(tmp, wavDe(4800));
+  const destino = nuevo('carrera.wav');
+  // el destino aparece DESPUÉS de la validación inicial, justo antes de
+  // publicar: link() falla con EEXIST y no pisa nada
+  await assert.rejects(
+    guardarWav(tmp, destino, { cancelado: () => {
+      writeFileSync(destino, 'ajeno');
+      return false;
+    } }),
+    (e) => e.code === 'usage' && e.causa === 'out_existe');
+  assert.equal(readFileSync(destino, 'utf8'), 'ajeno');
+  assert.deepEqual(sinTemporales(), []);
+});
+
+test('modo 0600 aunque la umask lo restrinja; errores de sistema → internal_error', async () => {
+  const tmp = join(base, 'h5.wav');
+  writeFileSync(tmp, wavDe(4800));
+  const previa = process.umask(0o277);
+  let r;
+  try {
+    r = await guardarWav(tmp, nuevo('umask.wav'));
+  } finally {
+    process.umask(previa);
+  }
+  assert.equal(statSync(r.path).mode & 0o777, 0o600);
+  // carpeta sin permiso de escritura: no es out_existe, es internal_error
+  const solo = join(base, 'solo-lectura');
+  mkdirSync(solo, { mode: 0o500 });
+  try {
+    await assert.rejects(guardarWav(tmp, join(solo, 'x.wav')),
+      (e) => e.code === 'internal_error' && e.causa === undefined);
+  } finally {
+    chmodSync(solo, 0o700);
+  }
 });

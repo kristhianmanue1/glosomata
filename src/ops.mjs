@@ -306,7 +306,11 @@ async function speakRaw(args, stopAtStart, salida = null) {
       return { code: 1, data: { engine: motor.id, saved: false, ...out } };
     }
     const guardado = await guardarWav(tmpWav, salida.ruta,
-      { force: salida.force });
+      { force: salida.force, cancelado: stopPedido });
+    if (guardado.cancelado) {
+      return { code: 1, data: { engine: motor.id, saved: false,
+        played: false, echo: null, truncated: true } };
+    }
     return { code: 0, data: { engine: motor.id, saved: true,
       played: out.played, truncated: false, ...guardado } };
   } catch (e) {
