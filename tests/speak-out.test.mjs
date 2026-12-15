@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { link as linkReal, rename } from 'node:fs/promises';
 import { infoWav, guardarWav } from '../src/audio-out.mjs';
 
 const RAIZ = new URL('..', import.meta.url).pathname;
@@ -280,20 +281,94 @@ test('stop antes de publicar: no queda archivo ni temporal', async () => {
   assert.deepEqual(sinTemporales(), []);
 });
 
-test('publicación atómica: EEXIST → out_existe, sin pisar ni dejar temporal', async () => {
+test('publicación atómica: el destino aparece DESPUÉS de validar y link() lo detecta', async () => {
   const tmp = join(base, 'h4.wav');
   writeFileSync(tmp, wavDe(4800));
   const destino = nuevo('carrera.wav');
-  // el destino aparece DESPUÉS de la validación inicial, justo antes de
-  // publicar: link() falla con EEXIST y no pisa nada
-  await assert.rejects(
-    guardarWav(tmp, destino, { cancelado: () => {
+  let llamadas = 0;
+  const fs = {
+    link: async (a, b) => {
+      llamadas++;
       writeFileSync(destino, 'ajeno');
-      return false;
-    } }),
+      return linkReal(a, b);
+    },
+    rename: async () => assert.fail('no debe usarse rename sin --force'),
+  };
+  await assert.rejects(guardarWav(tmp, destino, { fs }),
     (e) => e.code === 'usage' && e.causa === 'out_existe');
+  assert.equal(llamadas, 1);
   assert.equal(readFileSync(destino, 'utf8'), 'ajeno');
   assert.deepEqual(sinTemporales(), []);
+});
+
+test('stop se consulta de nuevo justo antes de publicar (límite de cancelación)', async () => {
+  const tmp = join(base, 'h6.wav');
+  writeFileSync(tmp, wavDe(4800));
+  let n = 0;
+  let publicado = false;
+  const fs = { link: async () => { publicado = true; },
+    rename: async () => { publicado = true; } };
+  const r = await guardarWav(tmp, nuevo('limite.wav'),
+    { cancelado: () => ++n === 2, fs });
+  assert.equal(r.cancelado, true);
+  assert.equal(n, 2);
+  assert.equal(publicado, false);
+  assert.equal(existsSync(nuevo('limite.wav')), false);
+  assert.deepEqual(sinTemporales(), []);
+});
+
+test('limpieza: fallo de link no deja temporal; fallo al borrar el temporal retira el destino', async () => {
+  const tmp = join(base, 'h7.wav');
+  writeFileSync(tmp, wavDe(4800));
+  const eio = Object.assign(new Error('io'), { code: 'EIO' });
+  await assert.rejects(guardarWav(tmp, nuevo('l1.wav'),
+    { fs: { link: async () => { throw eio; } } }),
+  (e) => e.code === 'internal_error');
+  assert.equal(existsSync(nuevo('l1.wav')), false);
+  assert.deepEqual(sinTemporales(), []);
+  // tras link(), el temporal es sustituido por una carpeta no vacía: su
+  // borrado falla → no puede quedar `saved` con dos rutas
+  const destino = nuevo('l2.wav');
+  const fs = { link: async (a, b) => {
+    await linkReal(a, b);
+    rmSync(a);
+    mkdirSync(a);
+    writeFileSync(join(a, 'x'), 'x');
+  }, rename };
+  await assert.rejects(guardarWav(tmp, destino, { fs }),
+    (e) => e.code === 'internal_error');
+  assert.equal(existsSync(destino), false);
+  for (const f of readdirSync(salida).filter((x) => x.endsWith('.tmp'))) {
+    rmSync(join(salida, f), { recursive: true, force: true });
+  }
+});
+
+test('ancestros: abierto sin sticky se rechaza; con sticky se acepta', async () => {
+  const tmp = join(base, 'h8.wav');
+  writeFileSync(tmp, wavDe(4800));
+  const abierto = join(base, 'ancestro-abierto');
+  mkdirSync(abierto);
+  chmodSync(abierto, 0o777);
+  const hijo = join(abierto, 'hijo');
+  mkdirSync(hijo, { mode: 0o700 });
+  await assert.rejects(guardarWav(tmp, join(hijo, 'x.wav')),
+    (e) => e.causa === 'out_carpeta_insegura');
+  assert.deepEqual(readdirSync(hijo), []);
+  chmodSync(abierto, 0o1777);
+  const r = await guardarWav(tmp, join(hijo, 'x.wav'));
+  assert.ok(existsSync(r.path));
+});
+
+test('normalización recalcula byteRate y blockAlign', async () => {
+  const wav = wavDe(4800);
+  wav.writeUInt32LE(0, 28);
+  wav.writeUInt16LE(0, 32);
+  const tmp = join(base, 'h9.wav');
+  writeFileSync(tmp, wav);
+  const r = await guardarWav(tmp, nuevo('campos.wav'));
+  const sal = readFileSync(r.path);
+  assert.equal(sal.readUInt32LE(28), 48000);
+  assert.equal(sal.readUInt16LE(32), 2);
 });
 
 test('modo 0600 aunque la umask lo restrinja; errores de sistema → internal_error', async () => {

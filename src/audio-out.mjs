@@ -19,10 +19,49 @@ function rechazo(causa) {
   return Object.assign(new Error('usage'), { code: 'usage', causa });
 }
 
-// Valida la ruta ANTES de sintetizar. Fail-closed: ruta absoluta y
-// normalizada, extensión .wav, carpeta contenedora ya existente, real
-// (ningún componente es enlace simbólico), propia y no escribible por
-// grupo/otros; el archivo no es enlace y no existe salvo --force.
+function internoError() {
+  return Object.assign(new Error('internal_error'),
+    { code: 'internal_error' });
+}
+
+// ENOENT/ENOTDIR son «ruta ausente» esperados; cualquier otro fallo de
+// E/S (EIO, EACCES…) no es culpa de la ruta: internal_error.
+function esAusente(e) {
+  return e?.code === 'ENOENT' || e?.code === 'ENOTDIR';
+}
+
+// Cadena de ancestros protegida: cada componente del realpath es una
+// carpeta cuyo dueño es este uid o root y que no admite escritura de
+// grupo/otros, SALVO un ancestro con bit sticky (p. ej. /private/tmp).
+// La carpeta final es estricta: sin escritura de grupo/otros ni sticky.
+async function validarCadena(carpeta) {
+  const uid = process.getuid();
+  const partes = carpeta.split('/').filter(Boolean);
+  let actual = '/';
+  for (let k = 0; k <= partes.length; k++) {
+    if (k > 0) actual = join(actual, partes[k - 1]);
+    let st;
+    try {
+      st = await stat(actual);
+    } catch (e) {
+      throw esAusente(e) ? rechazo('out_carpeta_ausente') : internoError();
+    }
+    const final = k === partes.length;
+    const duenoOk = st.uid === uid || (!final && st.uid === 0);
+    const abierta = (st.mode & 0o022) !== 0;
+    const sticky = (st.mode & 0o1000) !== 0;
+    if (!st.isDirectory() || !duenoOk
+      || (abierta && (final || !sticky))) {
+      throw rechazo('out_carpeta_insegura');
+    }
+  }
+}
+
+// Valida la ruta ANTES de sintetizar (y se repite justo antes de
+// publicar). Fail-closed: ruta absoluta y normalizada, extensión .wav,
+// carpeta existente y real (ningún componente es enlace simbólico) con
+// cadena de ancestros protegida; el archivo no es enlace y no existe
+// salvo --force.
 export async function validarRutaSalida(ruta, { force = false } = {}) {
   if (typeof ruta !== 'string' || ruta.length === 0 || ruta.length > MAX_RUTA
     || ruta.includes('\0')) throw rechazo('out_invalida');
@@ -30,21 +69,19 @@ export async function validarRutaSalida(ruta, { force = false } = {}) {
     || !ruta.toLowerCase().endsWith('.wav')) throw rechazo('out_invalida');
   const carpeta = dirname(ruta);
   let real;
-  let st;
   try {
     real = await realpath(carpeta);
-    st = await stat(carpeta);
-  } catch {
-    throw rechazo('out_carpeta_ausente');
+  } catch (e) {
+    throw esAusente(e) ? rechazo('out_carpeta_ausente') : internoError();
   }
   if (real !== carpeta) throw rechazo('out_enlace_simbolico');
-  if (!st.isDirectory() || st.uid !== process.getuid()
-    || (st.mode & 0o022) !== 0) throw rechazo('out_carpeta_insegura');
+  await validarCadena(carpeta);
   let destino = null;
   try {
     destino = await lstat(ruta);
   } catch (e) {
-    if (e.code !== 'ENOENT') throw rechazo('out_invalida');
+    if (e.code === 'ENOTDIR') throw rechazo('out_invalida');
+    if (e.code !== 'ENOENT') throw internoError();
   }
   if (destino) {
     if (destino.isSymbolicLink()) throw rechazo('out_enlace_simbolico');
@@ -66,7 +103,7 @@ export function infoWav(buf) {
     const id = buf.toString('ascii', off, off + 4);
     const tam = buf.readUInt32LE(off + 4);
     if (id === 'fmt ' && tam >= 16 && off + 8 + tam <= buf.length) {
-      fmt = { formato: buf.readUInt16LE(off + 8),
+      fmt = { desde: off + 8, formato: buf.readUInt16LE(off + 8),
         canales: buf.readUInt16LE(off + 10),
         tasa: buf.readUInt32LE(off + 12),
         bits: buf.readUInt16LE(off + 22) };
@@ -78,7 +115,7 @@ export function infoWav(buf) {
       const marco = fmt.canales * 2;
       if (bytes < marco) return null;
       return { sample_rate: fmt.tasa, canales: fmt.canales,
-        inicioData: inicio, bytesData: bytes - (bytes % marco) };
+        fmtDesde: fmt.desde, inicioData: inicio, bytesData: bytes - (bytes % marco) };
     }
     off += 8 + tam + (tam % 2);
   }
@@ -94,12 +131,10 @@ function normalizar(buf, info) {
   const salida = Buffer.from(buf.subarray(0, info.inicioData + info.bytesData));
   salida.writeUInt32LE(salida.length - 8, 4);
   salida.writeUInt32LE(info.bytesData, info.inicioData - 4);
+  // campos PCM derivados: se recalculan (un productor puede dejarlos en 0)
+  salida.writeUInt32LE(info.sample_rate * info.canales * 2, info.fmtDesde + 8);
+  salida.writeUInt16LE(info.canales * 2, info.fmtDesde + 12);
   return salida;
-}
-
-function internoError() {
-  return Object.assign(new Error('internal_error'),
-    { code: 'internal_error' });
 }
 
 // Lee el WAV temporal, lo valida y lo publica en `ruta` con 0600.
@@ -112,7 +147,7 @@ function internoError() {
 // cambie un ancestro entre la revalidación y la publicación ya es el
 // mismo uid.
 export async function guardarWav(tmpWav, ruta,
-  { force = false, cancelado = () => false } = {}) {
+  { force = false, cancelado = () => false, fs = { link, rename } } = {}) {
   await validarRutaSalida(ruta, { force });
   const crudo = await readFile(tmpWav).catch(() => {
     throw Object.assign(new Error('tts_failed'), { code: 'tts_failed' });
@@ -125,8 +160,10 @@ export async function guardarWav(tmpWav, ruta,
   const wav = normalizar(crudo, info);
   const hermano = join(dirname(ruta),
     `.${basename(ruta)}.${randomBytes(6).toString('hex')}.tmp`);
+  let creado = false; // sólo se borra un temporal que ESTA operación creó
   try {
     const h = await open(hermano, 'wx', 0o600);
+    creado = true;
     try {
       await h.chmod(0o600);
       await h.writeFile(wav);
@@ -135,20 +172,33 @@ export async function guardarWav(tmpWav, ruta,
     }
     if (cancelado()) return { cancelado: true };
     await validarRutaSalida(ruta, { force });
+    // Límite de cancelación: última consulta inmediatamente antes de
+    // publicar; un stop posterior ya no alcanza a este WAV.
+    if (cancelado()) return { cancelado: true };
     if (force) {
-      await rename(hermano, ruta);
+      await fs.rename(hermano, ruta);
+      creado = false;
     } else {
       try {
-        await link(hermano, ruta);
+        await fs.link(hermano, ruta);
       } catch (e) {
         throw e.code === 'EEXIST' ? rechazo('out_existe') : e;
+      }
+      // Si el temporal no se puede borrar habría dos rutas al audio:
+      // se retira también el destino y la operación falla.
+      try {
+        await rm(hermano);
+        creado = false;
+      } catch {
+        await rm(ruta, { force: true }).catch(() => {});
+        throw internoError();
       }
     }
   } catch (e) {
     if (e.causa || e.code === 'tts_failed') throw e;
     throw internoError();
   } finally {
-    await rm(hermano, { force: true }).catch(() => {});
+    if (creado) await rm(hermano, { force: true }).catch(() => {});
   }
   const info2 = infoWav(wav);
   const bytesPorSeg = info2.sample_rate * info2.canales * 2;

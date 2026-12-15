@@ -65,17 +65,33 @@ Reglas de la función:
 8. El WAV temporal sigue borrándose siempre; el archivo final es una
    copia nueva, no el temporal.
 
-## Riesgo residual aceptado (TOCTOU)
+## Riesgo residual aceptado (TOCTOU) y límites
 
 Node no ofrece operaciones relativas a descriptor de directorio, así que
-entre la última revalidación (realpath/lstat) y `link`/`rename` la ruta
-se vuelve a resolver. Se acepta: la carpeta debe ser del mismo usuario y
-sin escritura de grupo/otros, por lo que quien pudiera cambiar un
-ancestro en esa ventana ya es el mismo uid, fuera del modelo de amenazas
-(el WAV propio, 0600, no concede nada que ese uid no tenga). `O_EXCL` y
-`link()` protegen el componente final contra enlaces y archivos
-preexistentes. Si el modelo de amenazas cambia (carpetas compartidas),
-esta decisión se reabre con descriptores (otro lenguaje o addon, con ADR).
+entre la última revalidación y `link`/`rename` la ruta se vuelve a
+resolver. Mitigación: se valida la **cadena completa de ancestros** (cada
+componente del `realpath`: dueño = este uid o root y sin escritura de
+grupo/otros, salvo un ancestro con bit sticky, como `/private/tmp`; la
+carpeta final es estricta) y se **repite justo antes de publicar**; si
+falla → `out_carpeta_insegura`. El riesgo residual queda sólo para el
+mismo uid (u otro proceso de este usuario, o root), fuera del modelo de
+amenazas: el WAV propio, 0600, no concede nada que ese uid no tenga.
+`O_EXCL` y `link()` protegen el componente final contra enlaces y
+archivos preexistentes. Si el modelo cambia, se reabre con descriptores
+(otro lenguaje o addon, con ADR).
+
+**Límite de cancelación de `stop`:** la última consulta ocurre
+inmediatamente antes de `link`/`rename`; un `stop` posterior ya no alcanza
+a ese WAV.
+
+**Limpieza:** sólo se borra el temporal que esta operación creó. Si tras
+`link()` no se puede borrar el temporal, se retira también el destino y
+se devuelve `internal_error` (jamás `saved` con dos rutas al audio).
+Errores de E/S inesperados (p. ej. `EIO`) son `internal_error`; las
+causas de ruta se reservan para `ENOENT`/`ENOTDIR`.
+
+**Cabecera:** además de los tamaños RIFF/`data`, se recalculan `byteRate`
+y `blockAlign` (canales × 2).
 
 ## Consecuencias
 
