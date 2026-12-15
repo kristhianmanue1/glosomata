@@ -1,0 +1,233 @@
+// speak --out (ADR-015): guardado acotado del WAV. Sin red, sin altavoces
+// (afplay interceptado) y con texto inventado. Motor de prueba: piper con
+// binario falso que emite PCM de ceros.
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, chmodSync,
+  existsSync, statSync, symlinkSync, mkdirSync, readdirSync, realpathSync }
+  from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { infoWav, guardarWav } from '../src/audio-out.mjs';
+
+const RAIZ = new URL('..', import.meta.url).pathname;
+const CLI = join(RAIZ, 'src', 'cli.mjs');
+const base = realpathSync(mkdtempSync(join(tmpdir(), 'gso-')));
+const rt = mkdtempSync(join(tmpdir(), 'gsw-'));
+const salida = join(base, 'salida');
+mkdirSync(salida, { mode: 0o700 });
+const bin = join(base, 'eco');
+const binFalla = join(base, 'eco-falla');
+const modelo = join(base, 'modelo.onnx');
+const cfg = join(base, 'glosomata.json');
+const afplay = join(base, 'afplay.log');
+const preload = join(base, 'preload.mjs');
+writeFileSync(modelo, '');
+writeFileSync(bin, `#!/usr/bin/env node
+for await (const c of process.stdin) void c;
+process.stdout.write(Buffer.alloc(44100));
+`);
+writeFileSync(binFalla, `#!/usr/bin/env node
+for await (const c of process.stdin) void c;
+process.exit(3);
+`);
+chmodSync(bin, 0o700);
+chmodSync(binFalla, 0o700);
+writeFileSync(preload, `import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { appendFileSync } from 'node:fs';
+const require = createRequire(import.meta.url);
+const cp = require('node:child_process');
+const { EventEmitter } = require('node:events');
+const real = cp.spawn;
+cp.spawn = (cmd, args, opts) => {
+  if (cmd === '/usr/bin/afplay') {
+    appendFileSync(process.env.MARCADOR_AFPLAY, 'x\\n');
+    const h = new EventEmitter();
+    h.pid = 0; h.kill = () => true;
+    h.stdin = new EventEmitter(); h.stdout = new EventEmitter();
+    h.stderr = new EventEmitter();
+    process.nextTick(() => h.emit('close', 0));
+    return h;
+  }
+  return real(cmd, args, opts);
+};
+syncBuiltinESMExports();
+`);
+const kill = { type: 'subprocess_kill', target: 'process_group',
+  max_latency_ms: 500 };
+writeFileSync(cfg, JSON.stringify({ engines: { stt: {}, tts: [
+  { id: 'eco', adapter: 'piper', bin, model: modelo, selected: true,
+    kill_switch: kill },
+  { id: 'eco-falla', adapter: 'piper', bin: binFalla, model: modelo,
+    kill_switch: kill },
+  { id: 'voz-say', adapter: 'say', kill_switch: kill },
+] } }));
+after(() => {
+  rmSync(base, { recursive: true, force: true });
+  rmSync(rt, { recursive: true, force: true });
+});
+
+const env = () => ({ ...process.env, GLOSOMATA_CONFIG: cfg,
+  GLOSOMATA_RUNTIME: rt, MARCADOR_AFPLAY: afplay });
+function speak(args, input = '') {
+  return spawnSync('node', ['--import', preload, CLI, 'speak', ...args],
+    { encoding: 'utf8', input, cwd: RAIZ, env: env() });
+}
+const nuevo = (n) => join(salida, n);
+const darwin = (t) => {
+  if (process.platform === 'darwin') return false;
+  t.skip('piper usa afplay (darwin)');
+  return true;
+};
+const TEXTO = 'frase inventada de prueba cuarenta y dos';
+
+test('speak --out guarda WAV 0600 con ruta, duración, tasa y sha256', (t) => {
+  if (darwin(t)) return;
+  rmSync(afplay, { force: true });
+  const ruta = nuevo('uno.wav');
+  const r = speak(['--engine', 'eco', '--text', TEXTO, '--out', ruta]);
+  assert.equal(r.status, 0, r.stderr);
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.saved, true);
+  assert.equal(o.played, false);
+  assert.equal(o.path, ruta);
+  assert.equal(o.sample_rate, 22050);
+  assert.equal(o.audio_ms, 1000);
+  const bytes = readFileSync(ruta);
+  assert.equal(o.bytes, bytes.length);
+  assert.equal(o.sha256, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(statSync(ruta).mode & 0o777, 0o600);
+  assert.equal(bytes.toString('ascii', 0, 4), 'RIFF');
+  // sin reproducción ni eco del texto
+  assert.equal(existsSync(afplay), false);
+  assert.ok(!r.stdout.includes('cuarenta'));
+  assert.ok(!r.stderr.includes('cuarenta'));
+});
+
+test('speak --out acepta --text-stdin', (t) => {
+  if (darwin(t)) return;
+  const ruta = nuevo('stdin.wav');
+  const r = speak(['--text-stdin', '--out', ruta], TEXTO);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(ruta));
+});
+
+test('sin --force no sobrescribe; con --force reemplaza', (t) => {
+  if (darwin(t)) return;
+  const ruta = nuevo('existe.wav');
+  writeFileSync(ruta, 'previo', { mode: 0o600 });
+  let r = speak(['--text', TEXTO, '--out', ruta]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /out_existe/);
+  assert.equal(readFileSync(ruta, 'utf8'), 'previo');
+  r = speak(['--text', TEXTO, '--out', ruta, '--force']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(ruta).toString('ascii', 0, 4), 'RIFF');
+  assert.equal(statSync(ruta).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(salida).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('rutas inválidas fallan antes de sintetizar y no dejan archivo', (t) => {
+  if (darwin(t)) return;
+  const real = join(base, 'real');
+  mkdirSync(real, { mode: 0o700 });
+  const enlaceDir = join(base, 'enlace-dir');
+  symlinkSync(real, enlaceDir);
+  const objetivo = join(salida, 'objetivo.txt');
+  writeFileSync(objetivo, 'intacto');
+  const enlaceArchivo = nuevo('enlace.wav');
+  symlinkSync(objetivo, enlaceArchivo);
+  const abierta = join(base, 'abierta');
+  mkdirSync(abierta);
+  chmodSync(abierta, 0o777);
+  const casos = [
+    ['relativa', 'rel/x.wav', /out_invalida/],
+    ['con ..', `${salida}/../x.wav`, /out_invalida/],
+    ['no .wav', nuevo('x.mp3'), /out_invalida/],
+    ['carpeta ausente', join(base, 'nada', 'x.wav'), /out_carpeta_ausente/],
+    ['carpeta enlace', join(enlaceDir, 'x.wav'), /out_enlace_simbolico/],
+    ['archivo enlace', enlaceArchivo, /out_enlace_simbolico/],
+    ['carpeta abierta', join(abierta, 'x.wav'), /out_carpeta_insegura/],
+  ];
+  for (const [nombre, ruta, patron] of casos) {
+    const r = speak(['--text', TEXTO, '--out', ruta, '--force']);
+    assert.equal(r.status, 2, nombre);
+    assert.match(r.stderr, patron, nombre);
+  }
+  assert.equal(readFileSync(objetivo, 'utf8'), 'intacto');
+  assert.deepEqual(readdirSync(real), []);
+  assert.deepEqual(readdirSync(abierta), []);
+});
+
+test('--force y --play sin --out son usage; --out repetido también', (t) => {
+  if (darwin(t)) return;
+  assert.equal(speak(['--text', TEXTO, '--force']).status, 2);
+  assert.equal(speak(['--text', TEXTO, '--play']).status, 2);
+  assert.equal(speak(['--text', TEXTO, '--out', nuevo('a.wav'),
+    '--out', nuevo('b.wav')]).status, 2);
+  assert.equal(speak(['--text', TEXTO, '--out', nuevo('c.wav'),
+    '--force', '--force']).status, 2);
+});
+
+test('--play reproduce además de guardar', (t) => {
+  if (darwin(t)) return;
+  rmSync(afplay, { force: true });
+  const ruta = nuevo('play.wav');
+  const r = speak(['--text', TEXTO, '--out', ruta, '--play']);
+  assert.equal(r.status, 0, r.stderr);
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.saved, true);
+  assert.equal(o.played, true);
+  assert.equal(readFileSync(afplay, 'utf8').trim().split('\n').length, 1);
+  assert.ok(existsSync(ruta));
+});
+
+test('motor que falla no deja archivo; motor sin WAV es not_supported', (t) => {
+  if (darwin(t)) return;
+  const ruta = nuevo('falla.wav');
+  let r = speak(['--engine', 'eco-falla', '--text', TEXTO, '--out', ruta]);
+  assert.equal(r.status, 1);
+  assert.equal(existsSync(ruta), false);
+  r = speak(['--engine', 'voz-say', '--text', TEXTO, '--out', nuevo('s.wav')]);
+  assert.notEqual(r.status, 0);
+  assert.equal(existsSync(nuevo('s.wav')), false);
+});
+
+test('MCP no puede pedir escritura: out se ignora', (t) => {
+  if (darwin(t)) return;
+  const ruta = nuevo('mcp.wav');
+  const r = spawnSync('node', ['--import', preload, '--input-type=module',
+    '-e', `const o = await import('./src/ops.mjs');
+const r = await o.speakMcp({ text: ${JSON.stringify(TEXTO)}, engine: 'eco',
+  out: ${JSON.stringify(ruta)} });
+console.log(JSON.stringify({ code: r.code, saved: r.data.saved }));`],
+  { encoding: 'utf8', cwd: RAIZ, env: env() });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).saved, undefined);
+  assert.equal(existsSync(ruta), false);
+});
+
+test('infoWav/guardarWav: cabecera de streaming (0xffffffff) se normaliza', async () => {
+  const pcm = Buffer.alloc(4800, 1);
+  const wav = Buffer.alloc(44 + pcm.length);
+  wav.write('RIFF', 0); wav.writeUInt32LE(0xffffffff, 4);
+  wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(0xffffffff, 40);
+  pcm.copy(wav, 44);
+  const info = infoWav(wav);
+  assert.equal(info.sample_rate, 24000);
+  assert.equal(info.bytesData, 4800);
+  const tmp = join(base, 'stream.wav');
+  writeFileSync(tmp, wav);
+  const r = await guardarWav(tmp, nuevo('stream-out.wav'));
+  assert.equal(r.audio_ms, 100);
+  const sal = readFileSync(r.path);
+  assert.equal(sal.readUInt32LE(4), sal.length - 8);
+  assert.equal(sal.readUInt32LE(40), 4800);
+  assert.equal(infoWav(Buffer.from('basura'.repeat(20))), null);
+});

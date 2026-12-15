@@ -240,9 +240,10 @@ export async function sintetizar(cfg, texto, tmpWav, requester = request) {
   return stopPedido() ? 'stopped' : 'ok';
 }
 
-export async function hablar(cfg, texto, { tmpWav }) {
+export async function hablar(cfg, texto, { tmpWav, soloSintetizar }) {
   const synth = await sintetizar(cfg, texto, tmpWav);
   if (synth === 'stopped') return { played: false, echo: null, truncated: true };
+  if (soloSintetizar) return { played: false, echo: null, truncated: false };
   return new Promise((resolve, reject) => {
     const child = spawnGrupo('/usr/bin/afplay', [tmpWav]);
     let settled = false;

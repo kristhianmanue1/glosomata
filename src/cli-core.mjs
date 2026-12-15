@@ -22,6 +22,9 @@ comandos:
   speak --text-stdin [--engine <id>]   ídem; texto completo por stdin
                                        UTF-8 (excluye --text: argv no
                                        ve la locución)
+  speak ... --out <ruta-abs.wav> [--force] [--play]
+                                       guarda el WAV (0600) sin reproducir;
+                                       ver ADR-015
   listen [--timeout <s>] [--device <nombre-exacto>]
                                        captura micrófono, imprime transcripción
   diarize --file <ruta-audio> [--embeddings] [--min-speakers N]
@@ -103,7 +106,7 @@ export async function main(argv) {
   }
   const r = await fn(rest);
   if (r.code === 2) {
-    process.stderr.write(`glosomata: ${r.data.error}\n`);
+    process.stderr.write(`glosomata: ${r.data.error}${r.data.causa ? ` (${r.data.causa})` : ''}\n`);
     return 2;
   }
   if (r.code === 0) {

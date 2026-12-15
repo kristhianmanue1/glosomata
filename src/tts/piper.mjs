@@ -53,7 +53,7 @@ function wavDesdePcm(raw, sampleRate) {
   return buf;
 }
 
-export async function hablar(cfg, texto, { tmpWav }) {
+export async function hablar(cfg, texto, { tmpWav, soloSintetizar }) {
   const rate = cfg.sample_rate ?? 22050;
   // 1) sintetizar: PCM por stdout, acumulado en memoria con tope.
   // 'close' (no 'exit'): espera el drenaje de stdout (fix race ronda 3).
@@ -101,6 +101,7 @@ export async function hablar(cfg, texto, { tmpWav }) {
   const estado = await synthDone;
   if (estado === 'stopped') return { played: false, echo: null, truncated: true };
   await writeFile(tmpWav, wavDesdePcm(Buffer.concat(chunks), rate), { mode: 0o600 });
+  if (soloSintetizar) return { played: false, echo: null, truncated: false };
   // 2) reproducir
   return await new Promise((resolve, reject) => {
     const play = spawnGrupo('/usr/bin/afplay', [tmpWav]);

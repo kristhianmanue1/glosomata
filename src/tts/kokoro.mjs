@@ -44,7 +44,7 @@ export async function disponible(cfg) {
   return (await diagnostico(cfg)).ok;
 }
 
-export async function hablar(cfg, texto, { tmpWav }) {
+export async function hablar(cfg, texto, { tmpWav, soloSintetizar }) {
   const script = cfg.script ?? join(AQUI, 'synthesize_kokoro.py');
   // 1) sintetizar
   const synth = await new Promise((resolve, reject) => {
@@ -87,6 +87,7 @@ export async function hablar(cfg, texto, { tmpWav }) {
     child.stdin.end();
   });
   if (synth === 'stopped') return { played: false, echo: null, truncated: true };
+  if (soloSintetizar) return { played: false, echo: null, truncated: false };
   // 2) reproducir
   return await new Promise((resolve, reject) => {
     const play = spawnGrupo('/usr/bin/afplay', [tmpWav]);

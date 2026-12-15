@@ -12,6 +12,8 @@ import {
 } from './canal.mjs';
 import { rm } from 'node:fs/promises';
 import { measureOperation } from './duration.mjs';
+import { ADAPTADORES_WAV, validarRutaSalida, guardarWav }
+  from './audio-out.mjs';
 
 // Sólo afplay en los adaptadores emite audio_device_error: una falla
 // allí sí acredita playback_failed. tts_failed no identifica la etapa.
@@ -148,17 +150,21 @@ export function leerStdin(stdin = process.stdin,
 // El resto va íntegro a parseArgs v1: opciones conocidas, valores
 // obligatorios que no inician con '--'. Duplicada → null → usage.
 function partirArgvSpeak(argv) {
-  let usaStdin = false;
+  const banderas = { '--text-stdin': false, '--force': false, '--play': false };
   const resto = [];
   for (const token of argv) {
-    if (token === '--text-stdin') {
-      if (usaStdin) return null;
-      usaStdin = true;
+    if (Object.hasOwn(banderas, token)) {
+      if (banderas[token]) return null;
+      banderas[token] = true;
       continue;
     }
     resto.push(token);
   }
-  return { usaStdin, resto };
+  // --out duplicado sería ambiguo: escribe un archivo, no se resuelve
+  // «gana el último» (los valores nunca inician con '--', ver parseArgs).
+  if (resto.filter((t) => t === '--out').length > 1) return null;
+  return { usaStdin: banderas['--text-stdin'], force: banderas['--force'],
+    play: banderas['--play'], resto };
 }
 
 // Resolución del motor compartida por ambas superficies: la
@@ -179,14 +185,22 @@ export async function speakOp(argv, stdin = process.stdin) {
     const parted = partirArgvSpeak(argv);
     const args = parted === null
       ? null
-      : parseArgs(parted.resto, { '--text': 'text', '--engine': 'engine' });
+      : parseArgs(parted.resto, { '--text': 'text', '--engine': 'engine',
+        '--out': 'out' });
     if (parted === null || args === null) {
       return { code: 2, data: { error: 'usage' } };
     }
+    // --force y --play sólo tienen sentido con --out (ADR-015).
+    if (args.out === undefined && (parted.force || parted.play)) {
+      return { code: 2, data: { error: 'usage' } };
+    }
+    const salida = args.out === undefined ? null
+      : { ruta: args.out, force: parted.force, play: parted.play };
+    delete args.out;
     if (!parted.usaStdin) {
       return !args.text
         ? { code: 2, data: { error: 'usage' } }
-        : speakRaw(args, stopAtStart);
+        : speakRaw(args, stopAtStart, salida);
     }
     // --text-stdin: exclusión mutua con --text; el tope de la matriz se
     // aplica DURANTE la lectura (no tras EOF). Config ilegible → fallo
@@ -235,7 +249,7 @@ export async function speakOp(argv, stdin = process.stdin) {
       // vacío: habla el vacío canonizado, igual que --text '<inaudibles>'.
       return leido.vacio
         ? { code: 2, data: { error: 'usage' } }
-        : speakRaw({ ...args, text: leido.texto }, stopAtStart);
+        : speakRaw({ ...args, text: leido.texto }, stopAtStart, salida);
     } finally {
       await liberarEspera(registro);
     }
@@ -249,11 +263,23 @@ export async function speakCore(args, stopAtStart = stopGeneration()) {
   return measureOperation(() => speakRaw(args, stopAtStart));
 }
 
-async function speakRaw(args, stopAtStart) {
+// `salida` ({ruta, force, play}) sólo la construye speakOp (CLI): ni MCP
+// ni speakCore pueden pedir escritura de archivos (ADR-015).
+async function speakRaw(args, stopAtStart, salida = null) {
   const cfg = await cargarMatriz();
   const motor = resolverMotor(cfg, args);
   if (!motor) {
     return { code: 1, data: { error: 'engine_unavailable' } };
+  }
+  if (salida) {
+    if (!ADAPTADORES_WAV.has(motor.adapter)) {
+      return { code: 1, data: { error: 'not_supported' } };
+    }
+    try {
+      await validarRutaSalida(salida.ruta, { force: salida.force });
+    } catch (e) {
+      return { code: 2, data: { error: 'usage', causa: e.causa } };
+    }
   }
   let texto;
   try {
@@ -271,9 +297,20 @@ async function speakRaw(args, stopAtStart) {
       await t.handle.close();
       tmpWav = t.ruta;
     }
-    const out = await adaptador.hablar(motor, texto, { tmpWav });
-    return { code: out.played ? 0 : 1, data: { engine: motor.id, ...out } };
+    const out = await adaptador.hablar(motor, texto,
+      { tmpWav, soloSintetizar: salida !== null && !salida.play });
+    if (!salida) {
+      return { code: out.played ? 0 : 1, data: { engine: motor.id, ...out } };
+    }
+    if (out.truncated) {
+      return { code: 1, data: { engine: motor.id, saved: false, ...out } };
+    }
+    const guardado = await guardarWav(tmpWav, salida.ruta,
+      { force: salida.force });
+    return { code: 0, data: { engine: motor.id, saved: true,
+      played: out.played, truncated: false, ...guardado } };
   } catch (e) {
+    if (e.causa) return { code: 2, data: { error: 'usage', causa: e.causa } };
     const audioCause = ttsAudioCause(e.code);
     return { code: 1, data: { error: e.code ?? 'internal_error',
       ...(audioCause ? { causa: audioCause } : {}) } };
