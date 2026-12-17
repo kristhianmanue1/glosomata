@@ -655,32 +655,49 @@ export function crearServidor(env, deps = {}) {
         '--model', cfg.modeloRuta],
       { stdio: 'ignore' });
     // La salida del hijo NO se reenvía (puede llevar transcripción).
-    hijo.once('error', () => log('hijo_spawn_error'));
-    hijo.once('exit', (code, signal) => {
-      log('hijo_exit', { ...(code !== null ? { code } : { signal }) });
+    // Un hijo caído (fallo de spawn o muerte posterior) TUMBA el
+    // envoltorio (exit != 0) para que systemd (Restart=on-failure)
+    // recupere la unidad; sin esto el 503 era permanente. Idempotente:
+    // `error` y `exit` pueden dispararse ambos. Un cierre DELIBERADO
+    // (señal de apagado) no cuenta.
+    let hijoCaido = false;
+    const caerPorHijo = () => {
+      if (hijoCaido) return;
+      hijoCaido = true;
       hijo = null;
       // Retira la base: ni healthz ni inferencia pueden confundir un
       // re-bind del puerto efímero con el hijo (hallazgo L3).
       upstreamBase = null;
-      // Corrección r1 (H1): la muerte del hijo TUMBA el envoltorio
-      // (exit != 0) para que systemd (Restart=on-failure) recupere la
-      // unidad; sin esto el 503 era permanente. Un cierre DELIBERADO
-      // (señal de apagado) no cuenta.
       if (!cierreDeliberado && typeof deps.alMorirHijo === 'function') {
         deps.alMorirHijo();
       }
+    };
+    const hijoLanzado = hijo;
+    hijo.once('error', () => {
+      log('hijo_spawn_error');
+      caerPorHijo();
+    });
+    hijo.once('exit', (code, signal) => {
+      log('hijo_exit', { ...(code !== null ? { code } : { signal }) });
+      caerPorHijo();
     });
     log('hijo_lanzado', { puerto });
     // Espera activa de escucha (healthz refleja el estado mientras
     // tanto); sin reinicio automático en v1: systemd reinicia la unidad.
-    const tope = Date.now() + 120000;
+    const tope = Date.now() + (deps.topeArranqueMs ?? 120000);
     (async () => {
       while (Date.now() < tope) {
         if (!hijo) return;
         if (await salud()) return log('hijo_listo', { puerto });
         await demora(100);
       }
+      if (cierreDeliberado || hijo !== hijoLanzado) return;
+      // Vivo pero sin escuchar: no hay recuperación dentro del proceso
+      // (sin reinicio automático en v1). Se mata y se baja el envoltorio
+      // para que systemd reinicie la unidad.
       log('hijo_no_escucha', { puerto });
+      hijoLanzado.kill('SIGKILL');
+      caerPorHijo();
     })();
   };
 
