@@ -130,7 +130,7 @@ test('subproceso: binario del hijo inexistente → exit != 0 y stderr sin conten
     `debía salir con código != 0 (salió: ${code})`);
   assert.ok(texto.includes('hijo_spawn_error'));
   assert.ok(texto.includes('envoltorio_baja'));
-  assert.ok(texto.includes('spawn_error'));
+  assert.match(texto, /envoltorio_baja[^\n]*"causa":"spawn_error"/);
   assert.ok(!texto.includes('token-falso-arranque'));
 });
 
@@ -160,6 +160,10 @@ setTimeout(() => {}, 600000);`);
     }
   } finally {
     proc.kill('SIGKILL');
+    if (existsSync(pidfile)) {
+      const pid = Number(readFileSync(pidfile, 'utf8'));
+      if (pid && vivo(pid)) process.kill(pid, 'SIGKILL');
+    }
     await new Promise((r) => ocupado.close(r));
   }
 });
