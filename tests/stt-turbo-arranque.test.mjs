@@ -57,11 +57,13 @@ const vivo = (pid) => {
 
 test('hijo inexistente: el evento error baja el envoltorio y healthz deja de ser sano', async () => {
   let bajas = 0;
+  let causa = null;
   const srv = crearServidor(envBase(join(dir, 'no-existe')),
-    { alMorirHijo: () => { bajas++; } });
+    { alMorirHijo: (c) => { bajas++; causa = c; } });
   await srv.iniciar();
   assert.ok(await esperar(() => bajas > 0, 3000), 'no se llamó alMorirHijo');
-  assert.equal(bajas, 1, 'idempotente: error y exit no duplican la baja');
+  assert.equal(bajas, 1);
+  assert.equal(causa, 'spawn_error');
   await new Promise((r) => srv.server.listen(0, '127.0.0.1', r));
   const { port } = srv.server.address();
   const r = await fetch(`http://127.0.0.1:${port}/healthz`);
@@ -77,15 +79,22 @@ test('hijo vivo que no escucha: se mata y se baja el envoltorio', async () => {
 fs.writeFileSync(${JSON.stringify(pidfile)}, String(process.pid));
 setTimeout(() => {}, 600000);`);
   let bajas = 0;
+  let causa = null;
   const srv = crearServidor(envBase(bin),
-    { alMorirHijo: () => { bajas++; }, topeArranqueMs: 400 });
-  await srv.iniciar();
-  assert.ok(await esperar(() => bajas > 0, 4000),
-    'no se bajó el envoltorio tras el tope');
-  assert.equal(bajas, 1);
-  const pid = Number(readFileSync(pidfile, 'utf8'));
-  assert.ok(await esperar(() => !vivo(pid), 3000), 'el hijo mudo sigue vivo');
-  await srv.cerrar();
+    { alMorirHijo: (c) => { bajas++; causa = c; }, topeArranqueMs: 2500 });
+  try {
+    await srv.iniciar();
+    assert.ok(await esperar(() => existsSync(pidfile)
+      && readFileSync(pidfile, 'utf8') !== '', 2400), 'el hijo no arrancó');
+    const pid = Number(readFileSync(pidfile, 'utf8'));
+    assert.ok(await esperar(() => bajas > 0, 6000),
+      'no se bajó el envoltorio tras el tope');
+    assert.equal(bajas, 1);
+    assert.equal(causa, 'no_escucha');
+    assert.ok(await esperar(() => !vivo(pid), 3000), 'el hijo mudo sigue vivo');
+  } finally {
+    await srv.cerrar(); // mata al hijo si la prueba falló antes
+  }
 });
 
 test('cierre deliberado no cuenta como caída del hijo', async () => {
@@ -121,7 +130,38 @@ test('subproceso: binario del hijo inexistente → exit != 0 y stderr sin conten
     `debía salir con código != 0 (salió: ${code})`);
   assert.ok(texto.includes('hijo_spawn_error'));
   assert.ok(texto.includes('envoltorio_baja'));
+  assert.ok(texto.includes('spawn_error'));
   assert.ok(!texto.includes('token-falso-arranque'));
+});
+
+test('subproceso: puerto público ocupado → exit 1 y sin hijo huérfano', async () => {
+  const pidfile = join(dir, 'huerfano.pid');
+  const bin = hijoFalso('huerfano',
+    `import fs from 'node:fs';
+fs.writeFileSync(${JSON.stringify(pidfile)}, String(process.pid));
+setTimeout(() => {}, 600000);`);
+  const ocupado = net.createServer();
+  await new Promise((r) => ocupado.listen(0, '127.0.0.1', r));
+  const proc = spawn(process.execPath, ['services/stt-turbo/servidor.mjs'],
+    { stdio: 'ignore', env: envBase(bin,
+      { STT_TURBO_PORT: String(ocupado.address().port) }) });
+  try {
+    const code = await Promise.race([
+      new Promise((r) => proc.once('close', r)),
+      demora(10000).then(() => 'timeout')]);
+    assert.equal(code, 1);
+    // El hijo pudo morir antes de escribir su pid; si lo escribió, no vive.
+    await demora(500);
+    if (existsSync(pidfile)) {
+      const pid = Number(readFileSync(pidfile, 'utf8'));
+      const muerto = !pid || await esperar(() => !vivo(pid), 2000);
+      if (!muerto) process.kill(pid, 'SIGKILL');
+      assert.ok(muerto, 'el hijo quedó huérfano');
+    }
+  } finally {
+    proc.kill('SIGKILL');
+    await new Promise((r) => ocupado.close(r));
+  }
 });
 
 test.after(() => rmSync(dir, { recursive: true, force: true }));

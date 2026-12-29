@@ -661,7 +661,7 @@ export function crearServidor(env, deps = {}) {
     // `error` y `exit` pueden dispararse ambos. Un cierre DELIBERADO
     // (señal de apagado) no cuenta.
     let hijoCaido = false;
-    const caerPorHijo = () => {
+    const caerPorHijo = (causa) => {
       if (hijoCaido) return;
       hijoCaido = true;
       hijo = null;
@@ -669,17 +669,17 @@ export function crearServidor(env, deps = {}) {
       // re-bind del puerto efímero con el hijo (hallazgo L3).
       upstreamBase = null;
       if (!cierreDeliberado && typeof deps.alMorirHijo === 'function') {
-        deps.alMorirHijo();
+        deps.alMorirHijo(causa);
       }
     };
     const hijoLanzado = hijo;
     hijo.once('error', () => {
       log('hijo_spawn_error');
-      caerPorHijo();
+      caerPorHijo('spawn_error');
     });
     hijo.once('exit', (code, signal) => {
       log('hijo_exit', { ...(code !== null ? { code } : { signal }) });
-      caerPorHijo();
+      caerPorHijo('hijo_exit');
     });
     log('hijo_lanzado', { puerto });
     // Espera activa de escucha (healthz refleja el estado mientras
@@ -691,13 +691,15 @@ export function crearServidor(env, deps = {}) {
         if (await salud()) return log('hijo_listo', { puerto });
         await demora(100);
       }
+      // Última sonda: el hijo pudo enlazar durante la espera final.
+      if (await salud()) return log('hijo_listo', { puerto });
       if (cierreDeliberado || hijo !== hijoLanzado) return;
       // Vivo pero sin escuchar: no hay recuperación dentro del proceso
       // (sin reinicio automático en v1). Se mata y se baja el envoltorio
       // para que systemd reinicie la unidad.
       log('hijo_no_escucha', { puerto });
       hijoLanzado.kill('SIGKILL');
-      caerPorHijo();
+      caerPorHijo('no_escucha');
     })();
   };
 
@@ -718,8 +720,8 @@ async function arrancar() {
     // H1 (corrección r1): hijo muerto -> el envoltorio baja con
     // exit != 0 y systemd reinicia la unidad. Drenaje breve de lo en
     // vuelo (fallan rápido con 503), sin esperas largas.
-    alMorirHijo: () => {
-      srv.log('envoltorio_baja', { causa: 'hijo_exit' });
+    alMorirHijo: (causa) => {
+      srv.log('envoltorio_baja', { causa });
       srv.server.close(() => process.exit(1));
       setTimeout(() => process.exit(1), 2000).unref();
     },
@@ -735,7 +737,8 @@ async function arrancar() {
   });
   srv.server.on('error', () => {
     srv.log('escucha_fallida', { puerto: srv.cfg.port });
-    process.exit(1);
+    // cerrar() mata al hijo: sin esto quedaría huérfano con la VRAM.
+    srv.cerrar().finally(() => process.exit(1));
   });
   const apagar = () => {
     srv.cerrar().finally(() => process.exit(0));
