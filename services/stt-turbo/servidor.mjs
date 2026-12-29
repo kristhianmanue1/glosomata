@@ -655,32 +655,51 @@ export function crearServidor(env, deps = {}) {
         '--model', cfg.modeloRuta],
       { stdio: 'ignore' });
     // La salida del hijo NO se reenvía (puede llevar transcripción).
-    hijo.once('error', () => log('hijo_spawn_error'));
-    hijo.once('exit', (code, signal) => {
-      log('hijo_exit', { ...(code !== null ? { code } : { signal }) });
+    // Un hijo caído (fallo de spawn o muerte posterior) TUMBA el
+    // envoltorio (exit != 0) para que systemd (Restart=on-failure)
+    // recupere la unidad; sin esto el 503 era permanente. Idempotente:
+    // `error` y `exit` pueden dispararse ambos. Un cierre DELIBERADO
+    // (señal de apagado) no cuenta.
+    let hijoCaido = false;
+    const caerPorHijo = (causa) => {
+      if (hijoCaido) return;
+      hijoCaido = true;
       hijo = null;
       // Retira la base: ni healthz ni inferencia pueden confundir un
       // re-bind del puerto efímero con el hijo (hallazgo L3).
       upstreamBase = null;
-      // Corrección r1 (H1): la muerte del hijo TUMBA el envoltorio
-      // (exit != 0) para que systemd (Restart=on-failure) recupere la
-      // unidad; sin esto el 503 era permanente. Un cierre DELIBERADO
-      // (señal de apagado) no cuenta.
       if (!cierreDeliberado && typeof deps.alMorirHijo === 'function') {
-        deps.alMorirHijo();
+        deps.alMorirHijo(causa);
       }
+    };
+    const hijoLanzado = hijo;
+    hijo.once('error', () => {
+      log('hijo_spawn_error');
+      caerPorHijo('spawn_error');
+    });
+    hijo.once('exit', (code, signal) => {
+      log('hijo_exit', { ...(code !== null ? { code } : { signal }) });
+      caerPorHijo('hijo_exit');
     });
     log('hijo_lanzado', { puerto });
     // Espera activa de escucha (healthz refleja el estado mientras
     // tanto); sin reinicio automático en v1: systemd reinicia la unidad.
-    const tope = Date.now() + 120000;
+    const tope = Date.now() + (deps.topeArranqueMs ?? 120000);
     (async () => {
       while (Date.now() < tope) {
         if (!hijo) return;
         if (await salud()) return log('hijo_listo', { puerto });
         await demora(100);
       }
+      // Última sonda: el hijo pudo enlazar durante la espera final.
+      if (await salud()) return log('hijo_listo', { puerto });
+      if (cierreDeliberado || hijo !== hijoLanzado) return;
+      // Vivo pero sin escuchar: no hay recuperación dentro del proceso
+      // (sin reinicio automático en v1). Se mata y se baja el envoltorio
+      // para que systemd reinicie la unidad.
       log('hijo_no_escucha', { puerto });
+      hijoLanzado.kill('SIGKILL');
+      caerPorHijo('no_escucha');
     })();
   };
 
@@ -701,8 +720,8 @@ async function arrancar() {
     // H1 (corrección r1): hijo muerto -> el envoltorio baja con
     // exit != 0 y systemd reinicia la unidad. Drenaje breve de lo en
     // vuelo (fallan rápido con 503), sin esperas largas.
-    alMorirHijo: () => {
-      srv.log('envoltorio_baja', { causa: 'hijo_exit' });
+    alMorirHijo: (causa) => {
+      srv.log('envoltorio_baja', { causa });
       srv.server.close(() => process.exit(1));
       setTimeout(() => process.exit(1), 2000).unref();
     },
@@ -718,7 +737,8 @@ async function arrancar() {
   });
   srv.server.on('error', () => {
     srv.log('escucha_fallida', { puerto: srv.cfg.port });
-    process.exit(1);
+    // cerrar() mata al hijo: sin esto quedaría huérfano con la VRAM.
+    srv.cerrar().finally(() => process.exit(1));
   });
   const apagar = () => {
     srv.cerrar().finally(() => process.exit(0));

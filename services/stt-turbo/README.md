@@ -12,10 +12,14 @@ núcleo lo importa.
 - Privacidad: nada de audio ni transcripción en disco (decodificación en
   memoria); logs a stderr con SOLO ids, códigos y duraciones; errores con
   código y mensaje estático, sin echo.
-- **Muerte del hijo = baja del envoltorio**: el proceso sale con
-  exit ≠ 0 (log `envoltorio_baja`) y `Restart=on-failure` de systemd
-  recupera la unidad completa; sin esto el 503 sería permanente. El
-  apagado propio (SIGTERM/SIGINT) sale con 0.
+- **Hijo caído = baja del envoltorio**: el proceso sale con
+  exit ≠ 0 y `Restart=on-failure` de systemd recupera la unidad
+  completa; sin esto el 503 sería permanente. `envoltorio_baja` lleva
+  la causa: `spawn_error` (el binario no arranca), `hijo_exit` (murió)
+  o `no_escucha` (sigue vivo pero no responde a los 120 s de lanzarlo,
+  tope fijo; se mata). El apagado propio (SIGTERM/SIGINT) sale con 0.
+  Límite conocido: un hijo que se cuelga DESPUÉS de `hijo_listo` deja
+  `/healthz` en 503, pero no baja el envoltorio.
 
 ## Variables de entorno
 
@@ -220,5 +224,6 @@ despliega descarga; el servicio verifica fail-closed).
 tokens en tmp y capa de cerrojo inyectada. La capa de tokens tiene
 suite propia, `tests/stt-turbo-tokens.test.mjs` (claro/hash/mixto,
 rotación con formatos, cruce), nacida aparte por el límite de 800
-líneas del gate (precedente diar). Sin whisper real, sin Linux, sin
+líneas del gate (precedente diar). Los fallos de arranque del hijo
+viven en `tests/stt-turbo-arranque.test.mjs`. Sin whisper real, sin Linux, sin
 `flock` real — ver «no verificado» en el informe del ejecutor.

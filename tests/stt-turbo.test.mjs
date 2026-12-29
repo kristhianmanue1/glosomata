@@ -695,10 +695,11 @@ test('subproceso: la muerte del hijo TUMBA el envoltorio con exit != 0 '
     proc.kill('SIGKILL');
     throw e;
   }
-  const { code } = await Promise.race([cerro,
-    demora(10000).then(() => ({ code: null }))]);
+  const code = await Promise.race([cerro,
+    demora(10000).then(() => 'timeout')]);
+  if (code === 'timeout') proc.kill('SIGKILL');
   const texto = Buffer.concat(stderr).toString('utf8');
-  assert.notEqual(code, 0, 'el envoltorio sobrevivió a la muerte del hijo');
+  assert.equal(code, 1, 'el envoltorio sobrevivió a la muerte del hijo');
   assert.ok(texto.includes('hijo_exit'));
   assert.ok(texto.includes('envoltorio_baja'));
 });

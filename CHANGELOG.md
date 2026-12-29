@@ -6,6 +6,14 @@ generadas desde commits/PRs reales.
 
 ## [Unreleased]
 
+- fix(stt-turbo): **un hijo que no arranca o no escucha baja el
+  envoltorio** (exit ≠ 0) para que `Restart=on-failure` actúe; antes
+  quedaba activo con `/healthz` en 503. `envoltorio_baja` lleva la causa
+  (`spawn_error`, `hijo_exit`, `no_escucha`) y hay una última sonda antes
+  de matar al hijo. Un puerto público ocupado ya no deja al hijo
+  huérfano. Tests: `tests/stt-turbo-arranque.test.mjs`; la prueba previa
+  de muerte del hijo comprobaba un código de salida siempre indefinido.
+
 - feat(diarize): **hints de rango de hablantes `--min-speakers` /
   `--max-speakers`** (enmienda v1.7 del contrato de diarización,
   autorizada por el Operador vía orquestador 2026-11-24; origen:
