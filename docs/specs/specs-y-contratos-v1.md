@@ -14,7 +14,8 @@ silencio se clasifica por RMS (`mic_timeout`); luego transcribe.
 Casos:
 - DADO motor disponible CUANDO speak ENTONCES audio en ≤5s de cola, exit 0.
 - DADO motor ausente (probe fail) CUANDO speak ENTONCES
-  `engine_unavailable`, sin audio parcial, otros motores no afectados.
+  `engine_unavailable` con `ayuda` (texto fijo para el humano), sin audio
+  parcial ni cambio automático a otro motor.
 - DADO kill-switch (señal al proceso/grupo, o stop) CUANDO speak/listen
   ENTONCES corte inmediato vía flag atómico poll-eado por el loop de
   playback; `played:false`; temporales borrados.

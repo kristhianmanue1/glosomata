@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync,
   existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync as read } from 'node:fs';
@@ -121,5 +122,40 @@ test('stop corta subprocess de síntesis ya iniciado', async () => {
     resetStop(stopGeneration());
     delete process.env.FAKE_PHONON_SLOW;
     delete process.env.FAKE_PHONON_STARTED;
+  }
+});
+
+test('matriz canónica: Rebeca es el único motor seleccionado', () => {
+  const cfg = JSON.parse(readFileSync(
+    new URL('../glosomata.json', import.meta.url), 'utf8'));
+  const sel = cfg.engines.tts.filter((e) => e.selected);
+  assert.deepEqual(sel.map((e) => [e.id, e.voice]),
+    [['phonon-rebeca', 'Rebeca']]);
+});
+
+test('speak sin Phonon disponible: engine_unavailable dice qué hacer', async (t) => {
+  const { ayudaMotor } = await import('../src/ops.mjs');
+  assert.match(ayudaMotor({ ...motor, causa: 'probe_fallido' }), /Abre Ollama/);
+  assert.doesNotMatch(ayudaMotor({ ...motor,
+    causa: 'plataforma_no_soportada' }), /Abre Ollama/);
+  assert.match(ayudaMotor(undefined), /`engines`/);
+  if (process.platform !== 'darwin' || process.arch !== 'arm64') {
+    return t.skip('el probe de Phonon requiere macOS arm64');
+  }
+  // Modelo inexistente: falla igual con Ollama abierto o cerrado.
+  const ruta = join(dir, 'sin-modelo.json');
+  writeFileSync(ruta, JSON.stringify({ engines: { tts: [{ ...motor,
+    model: 'glosomata-no-existe:latest', selected: true }], stt: {} } }));
+  // Ruta corta: el socket de espera de --text-stdin tiene tope de largo.
+  const rt = mkdtempSync('/tmp/gl-');
+  t.after(() => rmSync(rt, { recursive: true, force: true }));
+  for (const [args, input] of [[['--text', 'hola'], ''],
+    [['--text-stdin'], 'hola']]) {
+    const r = spawnSync(process.execPath, ['src/cli.mjs', 'speak', ...args],
+      { encoding: 'utf8', input, env: { ...process.env,
+        GLOSOMATA_CONFIG: ruta, GLOSOMATA_RUNTIME: rt } });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /engine_unavailable .*Abre Ollama/);
+    assert.ok(!r.stderr.includes('glosomata-no-existe'));
   }
 });

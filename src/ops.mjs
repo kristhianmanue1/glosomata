@@ -179,6 +179,24 @@ function resolverMotor(cfg, args) {
   return cfg.engines.tts.find((e) => e.selected && e.available) ?? null;
 }
 
+// Qué puede hacer quien recibe `engine_unavailable`. Texto fijo: sin rutas,
+// modelos ni ids recibidos. No se cambia de motor por cuenta propia.
+export function ayudaMotor(motor) {
+  if (motor?.adapter === 'phonon_ollama' && motor.causa === 'probe_fallido') {
+    return 'Abre Ollama y comprueba con `ollama list` que el modelo de voz '
+      + 'está instalado; o elige otro motor con --engine (ver `engines`)';
+  }
+  return 'Consulta los motores disponibles con `engines` y la causa con '
+    + '`doctor`; elige otro con --engine';
+}
+
+function motorNoDisponible(cfg, args) {
+  const motor = cfg.engines.tts.find((e) => (args.engine
+    ? e.id === args.engine : e.selected === true));
+  return { code: 1, data: { error: 'engine_unavailable',
+    ayuda: ayudaMotor(motor) } };
+}
+
 export async function speakOp(argv, stdin = process.stdin) {
   const stopAtStart = stopGeneration();
   return measureOperation(async () => {
@@ -241,7 +259,7 @@ export async function speakOp(argv, stdin = process.stdin) {
       if (!motorDisponible) {
         return leido.vacio
           ? { code: 2, data: { error: 'usage' } }
-          : { code: 1, data: { error: 'engine_unavailable' } };
+          : motorNoDisponible(cfg, args);
       }
       if (leido.excedido) return { code: 1, data: { error: 'text_too_long' } };
       // Vacío por MÉTRICA CRUDA (r4, H-2): misma regla que --text
@@ -268,9 +286,7 @@ export async function speakCore(args, stopAtStart = stopGeneration()) {
 async function speakRaw(args, stopAtStart, salida = null) {
   const cfg = await cargarMatriz();
   const motor = resolverMotor(cfg, args);
-  if (!motor) {
-    return { code: 1, data: { error: 'engine_unavailable' } };
-  }
+  if (!motor) return motorNoDisponible(cfg, args);
   if (salida) {
     if (!ADAPTADORES_WAV.has(motor.adapter)) {
       return { code: 1, data: { error: 'not_supported' } };

@@ -16,7 +16,7 @@
         "adapter": "piper",
         "bin": ".venv/bin/piper",
         "model": "docs/proposal/ai_voice/voice-agent-piper-audio-prototype/models/es_MX-claude-high.onnx",
-        "selected": true,
+        "selected": false,
         "kill_switch": {
           "type": "subprocess_kill",
           "target": "process_group",
@@ -57,7 +57,7 @@
         "adapter": "phonon_ollama",
         "model": "phonon-es-mx-eval-20261027:latest",
         "voice": "Rebeca",
-        "selected": false,
+        "selected": true,
         "kill_switch": {
           "type": "subprocess_kill",
           "target": "process_group",

@@ -46,6 +46,18 @@ decisión separada del Operador.
 - El límite del adaptador es 16 MiB de WAV y 60 s por solicitud. Un
   formato distinto falla cerrado con `tts_failed`.
 
+## Enmienda 2026-12-29: Rebeca pasa a ser la voz predeterminada
+
+El Operador tomó la decisión separada que este ADR dejaba pendiente:
+`phonon-rebeca` queda con `selected:true` en `glosomata.json` y Piper con
+`selected:false`. Consecuencias:
+
+- `speak` sin `--engine` depende de Ollama. Si está cerrado o falta el
+  modelo, responde `engine_unavailable` con `ayuda`; no hay cambio
+  automático a otra voz.
+- La salida predeterminada queda sujeta a CC BY-NC 4.0: uso no comercial y
+  con crédito. Para otro uso se elige otro motor.
+
 ## Relación con ADR-003
 
 Esta decisión acota la frase «Ollama fuera del núcleo» a la función de

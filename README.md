@@ -37,6 +37,10 @@ son metadata consultiva del agente.
   - Kokoro MLX (Apple Silicon, Python).
   - Phonon mediante Ollama local (experimental, macOS Apple Silicon;
     configuración y límites en `docs/phonon-ollama-experimental.md`).
+    Su voz `Rebeca` es la predeterminada de `glosomata.json`: `speak`
+    sin `--engine` necesita Ollama abierto y ese modelo instalado. Si no,
+    responde `engine_unavailable` con una `ayuda` y no cambia de voz por
+    su cuenta; usa `--engine` para elegir otra.
   - LFM3-Omni vía gateway local 8092 (experimental, macOS; voz fija
     `es`, 1..600 caracteres; ADR-011, `docs/lfm3-omni-tts.md`).
 
@@ -151,6 +155,14 @@ AN-KLA beta.43 (plugin OpenCode). Historia de decisión en
 Apache-2.0 (`LICENSE`). Los binarios y modelos que glosomata invoca por
 subprocess conservan sus propias licencias (Piper es GPL-3.0; ver
 ADR-005 para la frontera). El checkpoint Phonon español declara
-CC BY-NC 4.0; ver ADR-010. Los pesos de pyannote
+CC BY-NC 4.0; ver ADR-010.
+
+**Voz predeterminada, sólo para uso no comercial y con crédito:** voz
+`Rebeca` del catálogo `gradium/phonon-voices` (Apache-2.0), generada con el
+modelo `gradium/phonon-40m-es` (CC BY-NC 4.0), ambos de Gradium. Para un
+uso comercial elige otro motor y comprueba su licencia. Este repositorio
+no distribuye el modelo ni la voz.
+
+Los pesos de pyannote
 speaker-diarization-community-1 son CC-BY-4.0 (ADR-012); los pesos
 de Whisper large-v3-turbo (q8_0) son MIT (ADR-014).

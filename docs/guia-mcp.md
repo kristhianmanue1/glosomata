@@ -137,6 +137,9 @@ a la taxonomía se entrega como `internal_error`:
 `devices_unavailable` — más `stopped` cuando
 `stop` interrumpe un `listen` en curso.
 
+`engine_unavailable` en `speak` trae además `ayuda`, un texto para el
+humano que dice qué hacer (por ejemplo, abrir Ollama).
+
 El campo `causa` de audio, cuando se conoce, pertenece a
 `permission|device_missing|ffmpeg_missing|capture_failed|playback_failed|whisper_failed|device_list_unavailable`
 (alta 2026-11-11: el listado de validación no fue verificable antes de
