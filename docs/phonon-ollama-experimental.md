@@ -14,6 +14,15 @@ de forma explícita con `--engine phonon-rebeca` en CLI o `engine:"phonon-rebeca
 matriz. `config validate` y `doctor` lo prueban como a cualquier motor
 declarado: requieren Ollama local activo.
 
+## Modelo que usa la voz predeterminada
+
+La matriz espera el modelo local `phonon-es-mx-eval-20261027:latest`, con
+las voces `default`, `Lalo` y `Rebeca` (Ollama 0.40.9 o posterior). Es un
+nombre local: no se descarga con `ollama pull`, y `phonon:es` no incluye
+`Rebeca`. Cómo se construyó no está documentado (issue #55). En otro
+equipo, mientras tanto, elige un motor disponible con `--engine` o usa una
+matriz propia con `GLOSOMATA_CONFIG`.
+
 ## Preparación sin alterar la matriz habitual
 
 Este flujo —copiar la config fuera del repositorio y agregar motores—

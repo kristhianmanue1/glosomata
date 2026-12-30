@@ -156,8 +156,10 @@ Fail-closed ante todo: motor sin `kill_switch` en la matriz aparece con
 
 Sin APIs externas ni retención deliberada en glosomata: los temporales
 se borran al cerrar la operación y se barren por edad si quedan huérfanos.
-Si se configura Phonon experimental, el adaptador consulta
-por loopback al Ollama local; su política de retención es independiente
+Con la matriz canónica, `speak` sin `engine` usa Phonon: el texto se
+entrega por loopback al Ollama local. Si no quieres esa voz, pasa
+`engine` de forma explícita. Ollama no es parte de glosomata y
+su política de retención es independiente
 (ADR-010, `docs/phonon-ollama-experimental.md`). Igual con LFM3
 experimental: el adaptador `lfm3` consulta por loopback al gateway v2
 de LFM3-Omni en 8092 y la retención del texto entregado es política

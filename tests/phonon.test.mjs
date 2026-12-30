@@ -139,9 +139,10 @@ test('speak sin Phonon disponible: engine_unavailable dice qué hacer', async (t
   assert.doesNotMatch(ayudaMotor({ ...motor,
     causa: 'plataforma_no_soportada' }), /Abre Ollama/);
   assert.match(ayudaMotor(undefined), /`engines`/);
-  if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-    return t.skip('el probe de Phonon requiere macOS arm64');
-  }
+  // Fuera de macOS arm64 el probe falla por plataforma: ayuda genérica.
+  const esperado = process.platform === 'darwin' && process.arch === 'arm64'
+    ? /engine_unavailable .*"ayuda":"Abre Ollama/
+    : /engine_unavailable .*"ayuda":"Consulta/;
   // Modelo inexistente: falla igual con Ollama abierto o cerrado.
   const ruta = join(dir, 'sin-modelo.json');
   writeFileSync(ruta, JSON.stringify({ engines: { tts: [{ ...motor,
@@ -152,10 +153,11 @@ test('speak sin Phonon disponible: engine_unavailable dice qué hacer', async (t
   for (const [args, input] of [[['--text', 'hola'], ''],
     [['--text-stdin'], 'hola']]) {
     const r = spawnSync(process.execPath, ['src/cli.mjs', 'speak', ...args],
-      { encoding: 'utf8', input, env: { ...process.env,
+      { encoding: 'utf8', input, cwd: new URL('..', import.meta.url),
+        env: { ...process.env,
         GLOSOMATA_CONFIG: ruta, GLOSOMATA_RUNTIME: rt } });
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.stderr, /engine_unavailable .*Abre Ollama/);
+    assert.match(r.stderr, esperado);
     assert.ok(!r.stderr.includes('glosomata-no-existe'));
   }
 });

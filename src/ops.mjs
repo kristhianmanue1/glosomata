@@ -184,10 +184,11 @@ function resolverMotor(cfg, args) {
 export function ayudaMotor(motor) {
   if (motor?.adapter === 'phonon_ollama' && motor.causa === 'probe_fallido') {
     return 'Abre Ollama y comprueba con `ollama list` que el modelo de voz '
-      + 'está instalado; o elige otro motor con --engine (ver `engines`)';
+      + 'está instalado; si sigue igual, usa `doctor`. También puedes elegir '
+      + 'otro motor (`--engine` en la CLI, `engine` en MCP)';
   }
-  return 'Consulta los motores disponibles con `engines` y la causa con '
-    + '`doctor`; elige otro con --engine';
+  return 'Consulta los motores disponibles (`engines` en la CLI, '
+    + '`list_engines` en MCP) y elige uno; `doctor` dice la causa';
 }
 
 function motorNoDisponible(cfg, args) {

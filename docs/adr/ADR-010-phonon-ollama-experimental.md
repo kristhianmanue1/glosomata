@@ -57,6 +57,9 @@ El Operador tomó la decisión separada que este ADR dejaba pendiente:
   automático a otra voz.
 - La salida predeterminada queda sujeta a CC BY-NC 4.0: uso no comercial y
   con crédito. Para otro uso se elige otro motor.
+- Licencias consultadas en Hugging Face el 2026-12-29:
+  `gradium/phonon-40m-es`, CC BY-NC 4.0 (acceso con aceptación de
+  términos); `gradium/phonon-voices`, Apache-2.0.
 
 ## Relación con ADR-003
 
