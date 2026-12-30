@@ -137,6 +137,9 @@ a la taxonomía se entrega como `internal_error`:
 `devices_unavailable` — más `stopped` cuando
 `stop` interrumpe un `listen` en curso.
 
+`engine_unavailable` en `speak` trae además `ayuda`, un texto para el
+humano que dice qué hacer (por ejemplo, abrir Ollama).
+
 El campo `causa` de audio, cuando se conoce, pertenece a
 `permission|device_missing|ffmpeg_missing|capture_failed|playback_failed|whisper_failed|device_list_unavailable`
 (alta 2026-11-11: el listado de validación no fue verificable antes de
@@ -153,8 +156,10 @@ Fail-closed ante todo: motor sin `kill_switch` en la matriz aparece con
 
 Sin APIs externas ni retención deliberada en glosomata: los temporales
 se borran al cerrar la operación y se barren por edad si quedan huérfanos.
-Si se configura Phonon experimental, el adaptador consulta
-por loopback al Ollama local; su política de retención es independiente
+Con la matriz canónica, `speak` sin `engine` usa Phonon: el texto se
+entrega por loopback al Ollama local. Si no quieres esa voz, pasa
+`engine` de forma explícita. Ollama no es parte de glosomata y
+su política de retención es independiente
 (ADR-010, `docs/phonon-ollama-experimental.md`). Igual con LFM3
 experimental: el adaptador `lfm3` consulta por loopback al gateway v2
 de LFM3-Omni en 8092 y la retención del texto entregado es política

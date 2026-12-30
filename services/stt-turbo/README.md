@@ -174,6 +174,11 @@ glosomata): `services/` no consume ni extiende la del CLI/MCP.
 [Unit]
 Description=glosomata stt-turbo (envoltorio whisper-server)
 After=network-online.target
+# Tope de reinicios: con un motor que nunca escucha, cada ciclo dura unos
+# 130 s; una ventana de 300 s no lo frenaría. Al llegar al tope la unidad
+# queda parada: `systemctl --user reset-failed` y `start` la levantan.
+StartLimitIntervalSec=600
+StartLimitBurst=3
 
 [Service]
 Environment=STT_TURBO_PORT=8093

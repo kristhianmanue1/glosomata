@@ -25,8 +25,9 @@ Propiedades declaradas (no negociables en PRs):
   `127.0.0.1:8092` (ADR-011).
 
 El texto pasa por subprocesses locales: `say`, `piper`,
-`python`+Kokoro, `whisper-cli`, `ffmpeg`, `afplay` y, opcionalmente,
-`curl` hacia Ollama local o hacia el gateway local de LFM3. El modelo de
+`python`+Kokoro, `whisper-cli`, `ffmpeg`, `afplay` y `curl`: hacia Ollama
+local (la voz predeterminada, Phonon) o, opcionalmente, hacia el gateway
+local de LFM3. El modelo de
 amenaza asume máquina de un solo usuario: no hay aislamiento entre
 procesos del mismo usuario.
 

@@ -8,11 +8,20 @@ acento requiere evaluación humana con las muestras.
 
 ## Estado en la matriz canónica
 
-`phonon-rebeca` ya está declarado en `glosomata.json` (`selected:false`,
-con su `kill_switch`), usable directamente con `--engine phonon-rebeca`
-en CLI o `engine:"phonon-rebeca"` en MCP cuando el proceso comparte esa
+`phonon-rebeca` es el motor predeterminado de `glosomata.json`
+(`selected:true` desde 2026-12-29, enmienda de ADR-010). También se elige
+de forma explícita con `--engine phonon-rebeca` en CLI o `engine:"phonon-rebeca"` en MCP cuando el proceso comparte esa
 matriz. `config validate` y `doctor` lo prueban como a cualquier motor
 declarado: requieren Ollama local activo.
+
+## Modelo que usa la voz predeterminada
+
+La matriz espera el modelo local `phonon-es-mx-eval-20261027:latest`, con
+las voces `default`, `Lalo` y `Rebeca` (Ollama 0.40.9 o posterior). Es un
+nombre local: no se descarga con `ollama pull`, y `phonon:es` no incluye
+`Rebeca`. Cómo se construyó no está documentado (issue #55). En otro
+equipo, mientras tanto, elige un motor disponible con `--engine` o usa una
+matriz propia con `GLOSOMATA_CONFIG`.
 
 ## Preparación sin alterar la matriz habitual
 
@@ -29,7 +38,7 @@ ollama show nombre-del-modelo
 
 Copia `glosomata.json` a un archivo de prueba fuera del repositorio.
 En `engines.tts`, agrega motores como éstos, conservando un único
-`selected:true` (por ejemplo, Piper):
+`selected:true`:
 
 ```json
 {
@@ -83,7 +92,10 @@ agregar una opción con `selected:false`. MCP también acepta
 - El WAV temporal se borra al terminar la operación. Los logs de
   glosomata no incluyen texto; la retención del daemon Ollama queda
   fuera de esa garantía.
-- El checkpoint Phonon español declara CC BY-NC 4.0. Comprueba la
+- Si Ollama está cerrado, `speak` responde `engine_unavailable`: ábrelo,
+  comprueba el modelo con `ollama list` o elige otro motor con `--engine`.
+- El checkpoint Phonon español declara CC BY-NC 4.0: uso no comercial y
+  con crédito a Gradium. Comprueba la
   licencia del modelo concreto antes de usarlo comercialmente.
 
 Fuentes: [Ollama speech](https://github.com/ollama/ollama/blob/main/docs/capabilities/speech.mdx),

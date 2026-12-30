@@ -6,6 +6,12 @@ generadas desde commits/PRs reales.
 
 ## [Unreleased]
 
+- feat(tts): **Rebeca (`phonon-rebeca`) es la voz predeterminada** de
+  `glosomata.json` (enmienda de ADR-010; uso no comercial y con crédito).
+  Requiere Ollama abierto. `engine_unavailable` en `speak` trae `ayuda` con
+  qué hacer; no hay cambio automático de voz (contrato de consumo v1.11).
+- docs(stt-turbo): la unidad de ejemplo se detiene tras 3 arranques en 600 s.
+
 - fix(stt-turbo): **un hijo que no arranca o no escucha baja el
   envoltorio** (exit ≠ 0) para que `Restart=on-failure` actúe; antes
   quedaba activo con `/healthz` en 503. `envoltorio_baja` lleva la causa

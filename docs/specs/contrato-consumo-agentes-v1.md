@@ -481,3 +481,9 @@ cosa.
   acotación del conteo — clustering automático, re-clustering
   K-Means forzado sólo fuera del rango —, no garantía exacta. Sin
   cambios de salida, taxonomía ni contención.
+- v1.11 (2026-12-29, enmienda de ADR-010): `speak` añade a
+  `engine_unavailable` el campo `ayuda`, texto fijo en español para el
+  humano; su redacción no es contrato y no se interpreta. El motor
+  predeterminado de la matriz canónica pasa a `phonon-rebeca`, que
+  requiere Ollama local: quien necesite una voz concreta usa `--engine`.
+  Sin cambios de códigos ni de exits.
