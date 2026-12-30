@@ -163,8 +163,9 @@ la voz `Rebeca` de [gradium/phonon-voices](https://huggingface.co/gradium/phonon
 (Apache-2.0) con el modelo
 [gradium/phonon-40m-es](https://huggingface.co/gradium/phonon-40m-es)
 ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)).
-Crédito para copiar: «Voz sintética Rebeca, generada con Phonon
-(gradium/phonon-40m-es) de Gradium, CC BY-NC 4.0». Para un uso comercial
+Crédito para copiar: «Audio sintético generado con Phonon
+(gradium/phonon-40m-es) de Gradium, CC BY-NC 4.0, con la voz Rebeca de
+gradium/phonon-voices, Apache-2.0». Para un uso comercial
 elige otro motor y comprueba su licencia. Este repositorio no distribuye
 el modelo ni la voz.
 
