@@ -19,8 +19,11 @@ declarado: requieren Ollama local activo.
 La matriz espera el modelo local `phonon-es-mx-eval-20261027:latest`, con
 las voces `default`, `Lalo` y `Rebeca` (Ollama 0.40.9 o posterior). Es un
 nombre local: no se descarga con `ollama pull`, y `phonon:es` no incluye
-`Rebeca`. Cómo se construyó no está documentado (issue #55). En otro
-equipo, mientras tanto, elige un motor disponible con `--engine` o usa una
+`Rebeca`. Se crea con `ollama create` a partir del checkpoint
+`gradium/phonon-40m-es`, que pide aceptar sus términos, y de las voces de
+`gradium/phonon-voices`. Los pasos y las revisiones están en la
+[receta del issue #55](https://github.com/kristhianmanue1/glosomata/issues/55#issuecomment-6864532805).
+Si no tienes el modelo, elige un motor disponible con `--engine` o usa una
 matriz propia con `GLOSOMATA_CONFIG`.
 
 ## Preparación sin alterar la matriz habitual
